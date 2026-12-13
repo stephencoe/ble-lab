@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+- Relative RSSI radar with illustrative angles, five-sample smoothing and opt-in audible finder.
+- Correct changed offsets for shortened payloads.
+
 ## 0.3.0
 - Independent protocol decoder registry with Terma, Eddystone and environmental service hints.
 - Latest payload byte changes highlighted, including removed bytes.
