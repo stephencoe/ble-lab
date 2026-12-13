@@ -2,6 +2,8 @@ import {observe,hex} from './model.js';
 import {Scanner,capabilities} from './scanner.js';
 import {describe,chart,changes} from './dashboard.js';
 import {decode,bytes} from './decoders.js';
+import {Radar} from './radar.js';
+const radar=new Radar();
 const $=id=>document.getElementById(id);
 const records=new Map(),rows=new Map();
 let selected,dirty=false;
@@ -19,6 +21,7 @@ const scanner=new Scanner(event=>{
 });
 const status=message=>$('status').textContent=message;
 function render(){
+  radar.render(records,!!scanner.scan?.active);
   const query=$('filter').value.toLowerCase();
   const threshold=Number($('threshold').value);
   let visible=0;
@@ -69,12 +72,12 @@ $('start').onclick=async()=>{
   try{await scanner.start();$('stop').disabled=false;status('Scanning — maximum 500 devices per session');}
   catch(error){status(error.name+': '+error.message);$('start').disabled=false;}
 };
-function stop(){scanner.stop();$('start').disabled=false;$('stop').disabled=true;status('Scan stopped');}
+function stop(){radar.silence();scanner.stop();$('start').disabled=false;$('stop').disabled=true;status('Scan stopped');}
 $('stop').onclick=stop;
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&scanner.scan)stop();});
-$('clear').onclick=()=>{records.clear();rows.clear();$('devices').replaceChildren();render();};
+$('clear').onclick=()=>{records.clear();radar.reset();rows.clear();$('devices').replaceChildren();render();};
 $('filter').oninput=render;$('threshold').oninput=render;$('sort').onchange=render;
-setInterval(()=>{if(dirty||records.size)render();if(scanner.scan&&!scanner.scan.active)stop();},500);
+setInterval(()=>{if(dirty||records.size)render();if(scanner.scan&&!scanner.scan.active)stop();},250);
 $('export').onclick=()=>{
   const data=Array.from(records.values(),({id,sum,samples,...rest})=>rest);
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
