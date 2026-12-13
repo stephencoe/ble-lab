@@ -1,6 +1,7 @@
 import {observe,hex} from './model.js';
 import {Scanner,capabilities} from './scanner.js';
 import {describe,chart,changes} from './dashboard.js';
+import {decode,bytes} from './decoders.js';
 const $=id=>document.getElementById(id);
 const records=new Map(),rows=new Map();
 let selected,dirty=false;
@@ -35,6 +36,24 @@ function render(){
     const caption=document.createElement('p');
     caption.textContent=(describe(record)||'Unclassified')+' | '+record.count+' packets | '+record.changeCount+' payload changes | last seen '+Math.floor((Date.now()-record.lastSeen)/1000)+'s ago';
     panel.replaceChildren(caption,chart(record.signal));
+    if(row.open){
+      for(const match of decode(record)){
+        const p=document.createElement('p');p.textContent=match.label+' · '+match.confidence+(match.note?' · '+match.note:'');panel.append(p);
+      }
+      for(const change of record.latestChange??[]){
+        const label=document.createElement('p');label.textContent=change.field+' · latest payload change';panel.append(label);
+        const grid=document.createElement('div');grid.className='hexgrid';
+        const before=bytes(change.before),after=bytes(change.after);
+        for(let i=0;i<Math.max(before.length,after.length);i++){
+          const cell=document.createElement('span');
+          cell.textContent=after[i]===undefined?'--':after[i].toString(16).padStart(2,'0');
+          cell.title='Offset '+i+' · previous '+(before[i]??'absent')+' · current '+(after[i]??'absent')+' (decimal)';
+          if(before[i]!==after[i])cell.className='changed';
+          grid.append(cell);
+        }
+        panel.append(grid);
+      }
+    }
     const {id,sum,samples,signal,...details}=record;
     details.firstSeen=new Date(record.firstSeen).toISOString();
     details.lastSeen=new Date(record.lastSeen).toISOString();
