@@ -16,7 +16,7 @@ export function changes(before,after){
  const result=[];
  for(const key of new Set([...Object.keys(before??{}),...Object.keys(after??{})])){
   const a=before?.[key]??'',b=after?.[key]??'';
-  if(a!==b)result.push({field:key,before:a,after:b,changedOffsets:b.split(' ').flatMap((v,i)=>v!==a.split(' ')[i]?[i]:[])});
+  if(a!==b)result.push({field:key,before:a,after:b,changedOffsets:Array.from({length:Math.max(a?a.split(' ').length:0,b?b.split(' ').length:0)},(_,i)=>i).filter(i=>(a?a.split(' '):[])[i]!==(b?b.split(' '):[])[i])});
  }
  return result;
 }
