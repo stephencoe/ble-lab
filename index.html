@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BLE Lab</title><link rel="stylesheet" href="style.css"></head><body>
-<header><h1>BLE Lab <small>0.1</small></h1><p>Local Bluetooth discovery experiment</p></header>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BLE Lab</title><link rel="stylesheet" href="style.css?v=02"></head><body>
+<header><h1>BLE Lab <small>0.2</small></h1><p>Local Bluetooth discovery experiment</p></header>
 <section><h2>Browser capabilities</h2><pre id="capabilities"></pre><p id="status" role="status">Ready</p><button id="start">Start scanning</button><button id="stop" disabled>Stop</button><button id="clear">Clear</button><button id="export">Export JSON</button><p class="muted">Observations stay in memory. Export only data you have permission to retain or share.</p></section>
-<section><h2>Advertisements <span id="count"></span></h2><label>Filter name or service <input id="filter" type="search"></label><label>Minimum RSSI <input id="threshold" type="number" min="-127" max="0" value="-110"></label><div id="devices"></div></section>
+<section class="metrics"><div><strong id="total">0</strong>Devices</div><div><strong id="active">0</strong>Active (10s)</div><div><strong id="packets">0</strong>Packets</div></section><section><h2>Advertisements <span id="count"></span></h2><label>Filter name or service <input id="filter" type="search"></label><label>Minimum RSSI <input id="threshold" type="number" min="-127" max="0" value="-110"></label><label>Sort by <select id="sort"><option value="signal">Average signal</option><option value="packets">Packet count</option><option value="recent">Last seen</option></select></label><div id="devices"></div></section>
 <section><h2>Read-only GATT explorer</h2><p>Connect only to equipment you own or have permission to inspect. Chrome requires service access to be requested in advance.</p><label>Optional service UUIDs (comma separated)<input id="services" placeholder="180f, 180a"></label><button id="inspect">Choose my device</button><button id="disconnect">Disconnect</button><pre id="gatt"></pre></section>
-<script type="module" src="js/app.js"></script></body></html>
+<script type="module" src="js/app.js?v=02"></script></body></html>
