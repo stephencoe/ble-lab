@@ -92,7 +92,6 @@ $('export').onclick=()=>{
   const a=document.createElement('a');a.href=url;a.download='ble-lab.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 $('inspect').onclick=async()=>{
-  if(!confirm('I own or have permission to inspect the selected device.'))return;
   stop();$('inspect').disabled=true;
   try{
     selected?.gatt.disconnect();$('gatt').replaceChildren();
