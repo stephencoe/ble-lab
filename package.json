@@ -1,1 +1,9 @@
-{"name":"ble-lab","version":"0.1.0","private":true,"type":"module","scripts":{"test":"node --test"}}
+{
+  "name": "ble-lab",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

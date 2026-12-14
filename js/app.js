@@ -1,118 +1,639 @@
-import {observe,hex} from './model.js';
-import {Scanner,capabilities} from './scanner.js';
-import {describe,chart,changes} from './dashboard.js';
-import {decode,bytes} from './decoders.js';
-import {Diagnostics,compare} from './diagnostics.js?v=05';
-const radar=new Diagnostics();
-let baseline=null;
-const $=id=>document.getElementById(id);
-const records=new Map(),rows=new Map();
-let selected,dirty=false;
-const scanner=new Scanner(event=>{
-  const id=event.device.id;
-  if(!records.has(id)&&records.size>=500)return;
-  const previous=records.get(id);
-  const next=observe(previous,event);
-  next.signal=[...(previous?.signal??[]),...(next.rssi===null?[]:[next.rssi])].slice(-60);
-  next.timedSignal=[...(previous?.timedSignal??[]),...(next.rssi===null?[]:[{t:Date.now(),v:next.rssi}])].filter(p=>Date.now()-p.t<=60000).slice(-300);
-  next.intervals=previous?[...(previous.intervals??[]),Math.max(0,next.lastSeen-previous.lastSeen)].slice(-60):[];
-  const diff=previous?[...changes(previous.manufacturerData,next.manufacturerData).map(c=>({...c,field:'Manufacturer '+c.field})),...changes(previous.serviceData,next.serviceData).map(c=>({...c,field:'Service '+c.field}))]:[];
-  next.changeCount=(previous?.changeCount??0)+diff.length;
+import { observe, hex } from './model.js';
+import { Scanner, capabilities } from './scanner.js';
+import { describe, chart, changes } from './dashboard.js';
+import { decode, bytes } from './decoders.js';
+import { Diagnostics, compare } from './diagnostics.js?v=05';
+import { services } from './dashboard.js';
+import { failure, call, Link } from './scanner.js';
+import { catalogue, profile, Recorder, interpret } from './session.js';
+const diagnostics = new Diagnostics();
+let baseline = null;
+const $ = (id) => document.getElementById(id);
+const records = new Map(),
+  rows = new Map();
+let dirty = false;
+const scanner = new Scanner((event) => {
+  const id = event.device.id;
+  if (!records.has(id) && records.size >= 500) return;
+  const previous = records.get(id);
+  const next = observe(previous, event);
+  next.signal = [
+    ...(previous?.signal ?? []),
+    ...(next.rssi === null ? [] : [next.rssi]),
+  ].slice(-60);
+  next.timedSignal = [
+    ...(previous?.timedSignal ?? []),
+    ...(next.rssi === null ? [] : [{ t: Date.now(), v: next.rssi }]),
+  ]
+    .filter((p) => Date.now() - p.t <= 60000)
+    .slice(-300);
+  next.intervals = previous
+    ? [
+        ...(previous.intervals ?? []),
+        Math.max(0, next.lastSeen - previous.lastSeen),
+      ].slice(-60)
+    : [];
+  const diff = previous
+    ? [
+        ...changes(previous.manufacturerData, next.manufacturerData).map(
+          (c) => ({ ...c, field: 'Manufacturer ' + c.field }),
+        ),
+        ...changes(previous.serviceData, next.serviceData).map((c) => ({
+          ...c,
+          field: 'Service ' + c.field,
+        })),
+      ]
+    : [];
+  next.changeCount = (previous?.changeCount ?? 0) + diff.length;
   // Retain only the latest change, not a historical tracking log.
-  next.latestChange=diff.length?diff:previous?.latestChange??[];
-  records.set(id,next);dirty=true;
+  next.latestChange = diff.length ? diff : (previous?.latestChange ?? []);
+  records.set(id, next);
+  dirty = true;
+  advertisement(next, event.device);
 });
-const status=message=>$('status').textContent=message;
-function render(){
-  radar.render(records,!!scanner.scan?.active);
-  const query=$('filter').value.toLowerCase();
-  const threshold=Number($('threshold').value);
-  let visible=0;
-  const sorted=[...records.values()].sort((a,b)=>$('sort').value==='stable'?0:$('sort').value==='packets'?b.count-a.count:$('sort').value==='recent'?b.lastSeen-a.lastSeen:(b.average??-127)-(a.average??-127));
-  $('total').textContent=records.size;
-  $('packets').textContent=sorted.reduce((n,r)=>n+r.count,0);
-  $('active').textContent=sorted.filter(r=>Date.now()-r.lastSeen<10000).length;
-  for(const record of sorted){
-    let row=rows.get(record.id);
-    if(!row){row=document.createElement('details');row.addEventListener('toggle',()=>{if(row.open){delete row.dataset.count;render();}});row.append(document.createElement('summary'),document.createElement('div'),document.createElement('pre'));rows.set(record.id,row);$('devices').append(row);}
-    row.hidden=(record.rssi!==null&&record.rssi<threshold)||!(record.name+' '+describe(record)+' '+record.uuids.join(' ')).toLowerCase().includes(query);
-    if(!row.hidden)visible++;
-    row.firstChild.textContent=record.name+' · '+(record.rssi??'—')+' dBm · '+(Date.now()-record.lastSeen<10000?'active':'stale');
-    if(!row.open||row.hidden)continue;
-    if(row.dataset.count===String(record.count))continue;
-    row.dataset.count=String(record.count);
-    const panel=row.children[1];
-    const caption=document.createElement('p');
-    caption.textContent=(describe(record)||'Unclassified')+' | '+record.count+' packets | mean observed gap '+(record.intervals.length?Math.round(record.intervals.reduce((a,b)=>a+b,0)/record.intervals.length)+' ms':'—')+' | '+record.changeCount+' payload changes | last seen '+Math.floor((Date.now()-record.lastSeen)/1000)+'s ago';
-    panel.replaceChildren(caption,chart(record.signal));
-    if(row.open){
-      for(const match of decode(record)){
-        const p=document.createElement('p');p.textContent=match.label+' · '+match.confidence+(match.note?' · '+match.note:'');panel.append(p);
+const status = (message) => ($('status').textContent = message);
+function render() {
+  diagnostics.render(records, !!scanner.scan?.active || !!link?.watching);
+  const query = $('filter').value.toLowerCase();
+  const threshold = Number($('threshold').value);
+  let visible = 0;
+  const sorted = [...records.values()].sort((a, b) =>
+    $('sort').value === 'stable'
+      ? 0
+      : $('sort').value === 'packets'
+        ? b.count - a.count
+        : $('sort').value === 'recent'
+          ? b.lastSeen - a.lastSeen
+          : (b.average ?? -127) - (a.average ?? -127),
+  );
+  $('total').textContent = records.size;
+  $('packets').textContent = sorted.reduce((n, r) => n + r.count, 0);
+  $('active').textContent = sorted.filter(
+    (r) => Date.now() - r.lastSeen < 10000,
+  ).length;
+  for (const record of sorted) {
+    let row = rows.get(record.id);
+    if (!row) {
+      row = document.createElement('details');
+      row.addEventListener('toggle', () => {
+        if (row.open) {
+          delete row.dataset.count;
+          render();
+        }
+      });
+      row.append(
+        document.createElement('summary'),
+        document.createElement('div'),
+        document.createElement('pre'),
+      );
+      rows.set(record.id, row);
+      $('devices').append(row);
+    }
+    row.hidden =
+      (record.rssi !== null && record.rssi < threshold) ||
+      !(record.name + ' ' + describe(record) + ' ' + record.uuids.join(' '))
+        .toLowerCase()
+        .includes(query);
+    if (!row.hidden) visible++;
+    row.firstChild.textContent =
+      record.name +
+      ' · ' +
+      (record.rssi ?? '—') +
+      ' dBm · ' +
+      (Date.now() - record.lastSeen < 10000 ? 'active' : 'stale');
+    if (!row.open || row.hidden) continue;
+    if (row.dataset.count === String(record.count)) continue;
+    row.dataset.count = String(record.count);
+    const panel = row.children[1];
+    const caption = document.createElement('p');
+    caption.textContent =
+      (describe(record) || 'Unclassified') +
+      ' | ' +
+      record.count +
+      ' packets | mean observed gap ' +
+      (record.intervals.length
+        ? Math.round(
+            record.intervals.reduce((a, b) => a + b, 0) /
+              record.intervals.length,
+          ) + ' ms'
+        : '—') +
+      ' | ' +
+      record.changeCount +
+      ' payload changes | last seen ' +
+      Math.floor((Date.now() - record.lastSeen) / 1000) +
+      's ago';
+    panel.replaceChildren(
+      caption,
+      chart(record.signal),
+      button('Open in workbench', () => openDevice(record.id)),
+    );
+    if (row.open) {
+      for (const match of decode(record)) {
+        const p = document.createElement('p');
+        p.textContent =
+          match.label +
+          ' · ' +
+          match.confidence +
+          (match.note ? ' · ' + match.note : '');
+        panel.append(p);
       }
-      for(const change of record.latestChange??[]){
-        const label=document.createElement('p');label.textContent=change.field+' · latest payload change';panel.append(label);
-        const grid=document.createElement('div');grid.className='hexgrid';
-        const before=bytes(change.before),after=bytes(change.after);
-        for(let i=0;i<Math.max(before.length,after.length);i++){
-          const cell=document.createElement('span');
-          cell.textContent=after[i]===undefined?'--':after[i].toString(16).padStart(2,'0');
-          cell.title='Offset '+i+' · previous '+(before[i]??'absent')+' · current '+(after[i]??'absent')+' (decimal)';
-          if(before[i]!==after[i])cell.className='changed';
+      for (const change of record.latestChange ?? []) {
+        const label = document.createElement('p');
+        label.textContent = change.field + ' · latest payload change';
+        panel.append(label);
+        const grid = document.createElement('div');
+        grid.className = 'hexgrid';
+        const before = bytes(change.before),
+          after = bytes(change.after);
+        for (let i = 0; i < Math.max(before.length, after.length); i++) {
+          const cell = document.createElement('span');
+          cell.textContent =
+            after[i] === undefined
+              ? '--'
+              : after[i].toString(16).padStart(2, '0');
+          cell.title =
+            'Offset ' +
+            i +
+            ' · previous ' +
+            (before[i] ?? 'absent') +
+            ' · current ' +
+            (after[i] ?? 'absent') +
+            ' (decimal)';
+          if (before[i] !== after[i]) cell.className = 'changed';
           grid.append(cell);
         }
         panel.append(grid);
       }
     }
-    const {id,sum,samples,signal,...details}=record;
-    details.firstSeen=new Date(record.firstSeen).toISOString();
-    details.lastSeen=new Date(record.lastSeen).toISOString();
-    if(details.txPower===-128)details.txPower=null;
-    row.lastChild.textContent=JSON.stringify(details,null,2);
+    const { id, sum, samples, signal, ...details } = record;
+    details.firstSeen = new Date(record.firstSeen).toISOString();
+    details.lastSeen = new Date(record.lastSeen).toISOString();
+    if (details.txPower === -128) details.txPower = null;
+    row.lastChild.textContent = JSON.stringify(details, null, 2);
   }
-  if($('sort').value!=='stable'&&![...rows.values()].some(r=>r.open)){let cursor=$('devices').firstElementChild;for(const r of sorted){const el=rows.get(r.id);if(el!==cursor)$('devices').insertBefore(el,cursor);else cursor=cursor.nextElementSibling;}}
-  $('count').textContent=visible+' / '+records.size;dirty=false;
-}
-$('capabilities').textContent=JSON.stringify(capabilities(),null,2);
-$('start').onclick=async()=>{
-  $('start').disabled=true;
-  try{await scanner.start();$('stop').disabled=false;status('Scanning — maximum 500 devices per session');}
-  catch(error){status(error.name+': '+error.message);$('start').disabled=false;}
-};
-function stop(){radar.silence();scanner.stop();$('start').disabled=false;$('stop').disabled=true;status('Scan stopped');}
-$('stop').onclick=stop;
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&scanner.scan)stop();});
-$('clear').onclick=()=>{records.clear();radar.reset();rows.clear();$('devices').replaceChildren();render();};
-$('baseline').onclick=()=>{baseline=new Map(records);$('clear').click();$('comparison-result').textContent='Baseline saved: '+baseline.size+' devices. Collect a new scan.';};
-$('compare').onclick=()=>{$('comparison-result').textContent=baseline?JSON.stringify(compare(baseline,records),null,2):'Save a baseline first.';};
-$('filter').oninput=render;$('threshold').oninput=render;$('sort').onchange=render;
-setInterval(()=>{if(dirty||records.size)render();if(scanner.scan&&!scanner.scan.active)stop();},750);
-$('export').onclick=()=>{
-  const data=Array.from(records.values(),({id,sum,samples,timedSignal,...rest})=>rest);
-  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
-  const a=document.createElement('a');a.href=url;a.download='ble-lab.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-};
-$('inspect').onclick=async()=>{
-  stop();$('inspect').disabled=true;
-  try{
-    selected?.gatt.disconnect();$('gatt').replaceChildren();
-    const extra=$('services').value.split(',').map(s=>s.trim()).filter(Boolean).map(s=>/^[0-9a-f]{4}$/i.test(s)?parseInt(s,16):s);
-    selected=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[0x1800,0x180a,0x180f,0x181a,...extra]});
-    const server=await selected.gatt.connect();
-    const lines=[selected.name||'Unknown device'];
-    for(const service of await server.getPrimaryServices()){
-      lines.push(service.uuid);
-      for(const c of await service.getCharacteristics()){
-        lines.push('  '+c.uuid+' '+(c.properties.read?'R ':'')+(c.properties.write?'W ':'')+(c.properties.notify?'N':''));
-        if(c.properties.read){
-          const button=document.createElement('button');button.textContent='Read '+c.uuid;
-          button.onclick=async()=>{button.disabled=true;try{button.textContent=c.uuid+' = '+hex(await c.readValue());}catch(e){button.textContent=e.message;}finally{button.disabled=false;}};
-          $('gatt').append(button,document.createTextNode('\n'));
-        }
-      }
+  if ($('sort').value !== 'stable' && ![...rows.values()].some((r) => r.open)) {
+    let cursor = $('devices').firstElementChild;
+    for (const r of sorted) {
+      const el = rows.get(r.id);
+      if (el !== cursor) $('devices').insertBefore(el, cursor);
+      else cursor = cursor.nextElementSibling;
     }
-    $('gatt').prepend(document.createTextNode(lines.join('\n')+'\n'));
-  }catch(error){$('gatt').append(document.createTextNode(error.name+': '+error.message+'\n'));}
-  finally{$('inspect').disabled=false;}
+  }
+  $('count').textContent = visible + ' / ' + records.size;
+  dirty = false;
+}
+$('capabilities').textContent = JSON.stringify(capabilities(), null, 2);
+$('availability').onclick = action(
+  async () =>
+    status(
+      (await call(navigator.bluetooth, 'getAvailability'))
+        ? 'Adapter available'
+        : 'Adapter unavailable',
+    ),
+  status,
+);
+$('start').onclick = async () => {
+  $('start').disabled = true;
+  try {
+    if (!(await scanner.start())) return;
+    $('stop').disabled = false;
+    status('Scanning — maximum 500 devices per session');
+  } catch (error) {
+    status(failure(error));
+    $('start').disabled = false;
+  }
 };
-$('disconnect').onclick=()=>{selected?.gatt.disconnect();$('gatt').replaceChildren();};
+function stop() {
+  diagnostics.silence();
+  scanner.stop();
+  $('start').disabled = false;
+  $('stop').disabled = true;
+  status('Scan stopped');
+}
+$('stop').onclick = stop;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stop();
+    shutdown();
+  }
+});
+$('clear').onclick = () => {
+  for (const key of records.keys())
+    if (key !== id && !saved.has(key)) devices.delete(key);
+  records.clear();
+  diagnostics.reset();
+  rows.clear();
+  $('devices').replaceChildren();
+  render();
+};
+$('baseline').onclick = () => {
+  baseline = new Map(records);
+  $('clear').click();
+  $('comparison-result').textContent =
+    'Baseline saved: ' + baseline.size + ' devices. Collect a new scan.';
+};
+$('compare').onclick = () => {
+  $('comparison-result').textContent = baseline
+    ? JSON.stringify(compare(baseline, records), null, 2)
+    : 'Save a baseline first.';
+};
+$('filter').oninput = render;
+$('threshold').oninput = render;
+$('sort').onchange = render;
+setInterval(() => {
+  if (dirty || records.size) render();
+  if (scanner.scan && !scanner.scan.active) stop();
+}, 750);
+$('export').onclick = () => {
+  const data = Array.from(
+    records.values(),
+    ({ id, sum, samples, timedSignal, ...rest }) => rest,
+  );
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+  );
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'ble-lab.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+const devices = new Map(),
+  saved = new Map(),
+  rec = new Recorder();
+let db,
+  id = '',
+  link,
+  values = {},
+  generation = 0,
+  readers = [],
+  displays = [];
+const message = (s) => ($('operation').textContent = s);
+function action(fn, report = message) {
+  return async () => {
+    try {
+      await fn();
+    } catch (e) {
+      report(failure(e));
+    }
+  };
+}
+function button(text, fn) {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.onclick = action(fn);
+  return b;
+}
+function download(name, data) {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(data)], { type: 'application/json' }),
+  );
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function refresh() {
+  $('device').replaceChildren(new Option('Select a device', ''));
+  for (const key of new Set([...saved.keys(), ...devices.keys()])) {
+    const title =
+      saved.get(key)?.label ||
+      devices.get(key)?.name ||
+      records.get(key)?.name ||
+      'Unnamed';
+    $('device').add(new Option(title + ' · ' + key.slice(-6), key));
+  }
+  $('device').value = id;
+  $('identity').textContent = JSON.stringify(saved.get(id) ?? { id }, null, 2);
+}
+const storage = (s) => ($('storage').textContent = s);
+for (const key of ['save', 'erase', 'remove', 'catalogExport'])
+  $(key).disabled = true;
+action(async () => {
+  db = await catalogue();
+  for (const item of await db('getAll')) saved.set(item.id, item);
+  refresh();
+  for (const key of ['save', 'erase', 'remove', 'catalogExport'])
+    $(key).disabled = false;
+}, storage)();
+const fields = ['label', 'room', 'notes'];
+$('save').onclick = action(async () => {
+  const entry = profile(
+    saved.get(id),
+    { id, ...Object.fromEntries(fields.map((k) => [k, $(k).value])) },
+    records.get(id),
+  );
+  await db('put', entry);
+  saved.set(entry.id, entry);
+  refresh();
+  storage('Saved locally');
+}, storage);
+for (const key of ['remove', 'erase'])
+  $(key).onclick = action(async () => {
+    const all = key === 'erase',
+      target = id;
+    if (
+      !confirm(all ? 'Clear all saved profiles?' : 'Delete selected profile?')
+    )
+      return;
+    await db(all ? 'clear' : 'delete', all ? undefined : target);
+    if (all) saved.clear();
+    else saved.delete(target);
+    select('');
+    storage('Deleted');
+  }, storage);
+$('catalogExport').onclick = () =>
+  download('catalogue', { version: 2, devices: [...saved.values()] });
+function shutdown() {
+  generation++;
+  rec.active = false;
+  replay();
+  const previous = link;
+  link = null;
+  previous?.close();
+  $('gatt').replaceChildren();
+  readers = [];
+  displays = [];
+}
+function select(key) {
+  shutdown();
+  id = key;
+  values = {};
+  for (const k of fields) $(k).value = saved.get(id)?.[k] ?? '';
+  refresh();
+  storage('');
+  message('');
+  $('capabilities').textContent = JSON.stringify(
+    capabilities(navigator.bluetooth, devices.get(id)),
+    null,
+    2,
+  );
+  if (records.has(id)) advertisement(records.get(id), devices.get(id));
+  updateServices();
+}
+function openDevice(key) {
+  select(key);
+  $('bench').scrollIntoView();
+}
+$('device').onchange = () => select($('device').value);
+function updateServices() {
+  const checked = new Set(
+    [...$('standard').querySelectorAll(':checked')].map((el) => el.value),
+  );
+  const observed = [
+    ...(saved.get(id)?.uuids ?? []),
+    ...(records.get(id)?.uuids ?? []),
+    ...Object.keys(records.get(id)?.serviceData ?? {}),
+  ];
+  $('standard').replaceChildren();
+  for (const uuid of new Set([...Object.keys(services), ...observed])) {
+    const label = document.createElement('label'),
+      box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = uuid;
+    box.checked = checked.has(uuid);
+    label.append(box, ' ' + uuid + ' ' + (services[uuid] ?? 'observed'));
+    $('standard').append(label);
+  }
+}
+$('inspect').onclick = action(async () => {
+  const optionalServices = [
+    ...[...$('standard').querySelectorAll(':checked')].map((el) => el.value),
+    ...$('services')
+      .value.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ].map((s) => (/^[0-9a-f]{4,8}$/i.test(s) ? parseInt(s, 16) : s));
+  const token = generation;
+  const d = await call(navigator.bluetooth, 'requestDevice', {
+    acceptAllDevices: true,
+    optionalServices,
+  });
+  if (token !== generation || document.hidden) return;
+  devices.set(d.id, d);
+  select(d.id);
+});
+$('reuse').onclick = action(async () => {
+  const list = await call(navigator.bluetooth, 'getDevices');
+  for (const d of list) devices.set(d.id, d);
+  refresh();
+  message(list.length + ' authorised. Select one or use Choose device.');
+});
+function current() {
+  const d = devices.get(id);
+  if (!d) throw Error('Choose a device first. Saved IDs do not grant access.');
+  return (link ??= new Link(d, () => {
+    if (!link) return;
+    link = null;
+    shutdown();
+    message('Disconnected');
+  }));
+}
+$('disconnect').onclick = () => {
+  shutdown();
+  message('Stopped');
+};
+$('watch').onclick = action(async () => {
+  const l = current();
+  if (l.watching) return;
+  await l.watch((event) => {
+    if (!scanner.scan?.active) scanner.listener(event);
+  });
+  if (l === link) {
+    message('Watching advertisements');
+  }
+});
+$('unwatch').onclick = () => {
+  link?.unwatch();
+  message('Watch stopped');
+};
+function replay() {
+  for (const key of ['mark', 'snapshot', 'finish'])
+    $(key).disabled = !rec.active;
+  $('download').disabled = !rec.events.length;
+  const slider = $('timeline');
+  slider.max = Math.max(0, rec.events.length - 1);
+  $('progress').textContent =
+    (rec.active ? 'Recording' : 'Stopped') + ' · ' + rec.events.length + '/200';
+  $('event').textContent = rec.events.length
+    ? JSON.stringify(rec.replay(+slider.value), null, 2)
+    : '';
+}
+function log(kind, note) {
+  if (!rec.active) return;
+  try {
+    rec.add(kind, values, note);
+  } catch (e) {
+    message(e.message);
+  }
+  $('timeline').max = rec.events.length - 1;
+  $('timeline').value = rec.events.length - 1;
+  replay();
+}
+function advertisement(r, d) {
+  if (d && !devices.has(r.id)) devices.set(r.id, d);
+  if (saved.has(r.id) && r.lastSeen > saved.get(r.id).lastSeen) {
+    const entry = profile(saved.get(r.id), {}, r);
+    saved.set(r.id, entry);
+    db('observe', r).catch((e) => storage(failure(e)));
+  }
+  if (r.id !== id) return;
+  const next = {};
+  for (const [k, v] of Object.entries(values))
+    if (!k.startsWith('ad/')) next[k] = v;
+  for (const field of ['manufacturerData', 'serviceData'])
+    for (const [k, v] of Object.entries(r[field]))
+      next['ad/' + field + '/' + k] = v;
+  if (changes(values, next).length) {
+    values = next;
+    log('advertisement');
+  }
+}
+$('record').onclick = action(() => {
+  if (!id) {
+    $('progress').textContent = 'Select a device first';
+    return;
+  }
+  rec.start(values);
+  $('timeline').value = 0;
+  replay();
+});
+$('snapshot').onclick = () => log('snapshot');
+$('mark').onclick = () => log('marker', $('note').value);
+$('finish').onclick = () => {
+  rec.active = false;
+  replay();
+};
+$('timeline').oninput = replay;
+$('download').onclick = () => download('experiment', rec.export());
+$('upload').onchange = action(
+  async () => {
+    const file = $('upload').files[0];
+    if (!file || file.size > 8000000) throw Error('Select JSON under 8 MB');
+    rec.load(JSON.parse(await file.text()));
+    $('timeline').value = 0;
+    replay();
+  },
+  (s) => ($('progress').textContent = s),
+);
+function showValue(l, obj, path, canRead, notify) {
+  const row = document.createElement('article'),
+    output = document.createElement('pre'),
+    error = document.createElement('p');
+  row.append(path, output, error);
+  $('gatt').append(row);
+  const display = () => {
+    if (values[path] !== undefined)
+      output.textContent = JSON.stringify(
+        interpret(values[path], !$('order').selectedIndex),
+        null,
+        2,
+      );
+  };
+  displays.push(display);
+  display();
+  function receive(view, kind) {
+    if (link !== l) return;
+    values[path] = hex(view);
+    display();
+    log(kind, path);
+  }
+  let reading = false;
+  const report = (s) => (error.textContent = s);
+  if (canRead) {
+    const read = async () => {
+      if (reading) return;
+      reading = true;
+      try {
+        receive(await l.run(obj, 'readValue'), 'read');
+        report('');
+      } catch (e) {
+        report(failure(e));
+      } finally {
+        reading = false;
+      }
+    };
+    readers.push(read);
+    row.append(button('Read', read));
+  }
+  if (notify) {
+    const toggle = button('Subscribe', async () => {
+      try {
+        await l.toggle(obj, (e) => {
+          if (!reading) receive(e.target.value, 'notification');
+        });
+        toggle.textContent = l.subs.has(obj) ? 'Unsubscribe' : 'Subscribe';
+        report('');
+      } catch (e) {
+        report(failure(e));
+      }
+    });
+    row.append(toggle);
+  }
+}
+$('order').onchange = () => displays.forEach((fn) => fn());
+$('readAll').onclick = action(async () => {
+  const l = current();
+  for (const read of readers.slice(0, 64)) {
+    if (l !== link) return;
+    await read();
+  }
+});
+$('connect').onclick = action(async () => {
+  const l = current();
+  if (l.busy || l.device.gatt?.connected)
+    throw Error('Disconnect before reconnecting');
+  message('Connecting…');
+  const server = await l.run(l.device.gatt, 'connect');
+  const panel = $('gatt');
+  async function list(target, key, path) {
+    try {
+      return await l.run(target, key);
+    } catch (e) {
+      if (link !== l) throw e;
+      panel.append(
+        document.createElement('p'),
+        path + ' ' + key + ' ' + failure(e),
+      );
+      return [];
+    }
+  }
+  const groups = await list(server, 'getPrimaryServices', 'GATT');
+  for (const [i, s] of groups.entries()) {
+    const service = i + ' ' + s.uuid;
+    panel.append(document.createElement('hr'), service);
+    for (const [j, c] of (
+      await list(s, 'getCharacteristics', service)
+    ).entries()) {
+      const path = service + '/' + j + ' ' + c.uuid;
+      const props = [
+        'broadcast',
+        'read',
+        'write',
+        'writeWithoutResponse',
+        'notify',
+        'indicate',
+        'authenticatedSignedWrites',
+        'reliableWrite',
+        'writableAuxiliaries',
+      ].filter((k) => c.properties?.[k]);
+      panel.append(document.createElement('p'), props.join(' · '));
+      showValue(
+        l,
+        c,
+        path,
+        c.properties?.read,
+        c.properties?.notify || c.properties?.indicate,
+      );
+      for (const [k, d] of (await list(c, 'getDescriptors', path)).entries())
+        showValue(l, d, path + '/' + k + ' ' + d.uuid, true, false);
+    }
+  }
+  if (link === l)
+    message(
+      groups.length + ' authorised services. To request more, use the chooser.',
+    );
+});
+select('');
 render();
