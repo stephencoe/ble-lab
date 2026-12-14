@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+- Add evidence-backed browser, device and audit views with raw drill-down, filters and comparisons.
+- Retain optional matrix snapshots and associated experiments in IndexedDB v3. Export JSON or a readable report.
+- Decode standard information, battery and environmental data and add bounded connection and read timing.
+
 ## 0.6.0
 - Replace the remaining radar module with a mobile device workbench while retaining signal diagnostics and scan comparisons.
 - Add opt-in IndexedDB profiles, independent browser capability checks and authorised device reuse.

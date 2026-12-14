@@ -1,10 +1,27 @@
-# BLE Lab 0.6.0
+# BLE Lab 0.7.0
 
 A mobile-first, read-only Bluetooth Low Energy workbench. Use only with equipment you own or have permission to inspect.
 
 ## Run
 
 Serve the default branch root with GitHub Pages and open [BLE Lab](https://stephencoe.github.io/ble-lab/) over HTTPS in Chrome. For local development run `python3 -m http.server 3000 --bind 127.0.0.1` and open the local server on the same machine. Use Node.js 22 for `npm test`. No build, application dependencies, backend or external collector are required.
+
+## Capability matrix
+
+Use **Matrix** to inspect the browser before choosing a peripheral. Open a scan result or select a device to switch to its live matrix. Expand a capability to see provenance, timestamp (Unix milliseconds), operation, latency, UUIDs, raw hex, interpreted bytes and errors where available. Search matches evidence including previous outcomes. A status filter can show an earlier matching attempt. Reports use the latest result and JSON includes retained history regardless of filters.
+
+- **Declared** means an exposed API or a reported property. **Observed** covers events and returned metadata. **Verified** means that specific operation completed. For example, a successful adapter query can return false.
+- **Denied** covers permissions and security policy. **Unsupported** covers missing APIs and unsupported operations. **Failed** records other errors without assigning blame. **Unknown** covers ambiguous results such as cancellation and missing fields. **Not-tested** means there is no attempt yet.
+- Browser permissions, service grants and platform filtering constrain discovery. An empty list cannot establish absence. MAC addresses, raw radio frames and link encryption state are inaccessible. Only payloads delivered by Web Bluetooth can be inspected. Background collection is disabled.
+- **Audit** highlights fields exposing bytes, denied access, declared writable properties and user-reported pairing prompts. A prompt does not establish successful pairing. Browser permission does not prove authentication. No write tests or security score are provided.
+- The inspector decodes standard device information strings, battery, temperature, humidity and pressure using standard UUIDs. Unknown formats retain raw bytes and generic interpretations. A missing property stays unknown. Duplicate UUIDs receive occurrence numbers, which can change when identical instances reorder.
+- On an owned device, expand **Benchmark** to time a connection or choose **Benchmark 3 reads** on a readable value. Reads run sequentially with 750 ms gaps. Results show browser elapsed time, median, range and errors. Cancellation, timeout, disconnect or the first error ends a run. Use **Cancel & disconnect** to release the link after successful inspection.
+
+### Compare and retain evidence
+
+Select two devices in turn. Use **Compare with** to compare the current matrix to another live session or a saved snapshot. To compare firmware versions, save a labelled profile, enter a session label under **Save, report or export**, and save a matrix before changing firmware. Reconnect and choose that snapshot as the reference. Matching uses UUID paths and compares latest statuses, raw values, decodes and errors. Missing evidence is unknown. Changes alone do not establish their cause.
+
+The live window retains up to 12 records per capability and 1,500 per matrix. IndexedDB v3 upgrades labelled profiles in place. Saving a matrix explicitly retains up to five snapshots per profile, including its current locally recorded experiment when associated. Imported recordings remain separate. Matrix JSON v1 and catalogue JSON v3 can contain identifiers, serial numbers, raw payloads and experiment notes. Delete the profile to remove its saved snapshots. Reload to discard live evidence.
 
 ## Explore
 
@@ -16,7 +33,7 @@ Serve the default branch root with GitHub Pages and open [BLE Lab](https://steph
 
 ## Privacy
 
-No telemetry. Scan results and experiments live in memory. Saving a labelled profile opts into local IndexedDB storage of its browser-scoped opaque ID, label, room, notes, observation times, observed UUIDs and structural fingerprints (advertised UUIDs and data keys). Later observations update saved profiles. IDs are not MAC addresses. No fingerprint matching merges records. Delete individual profiles or clear the catalogue under **Local profile**. Catalogue export is separate from experiment replay. Clear site permissions separately in Chrome. Treat every export as sensitive, including raw payloads and free text.
+No telemetry. Scan results and experiments live in memory unless explicitly saved or exported. Saving a labelled profile opts into local IndexedDB storage of its browser-scoped opaque ID, label, room, notes, observation times, observed UUIDs and structural fingerprints (advertised UUIDs and data keys). Later observations update saved profiles. IDs are not MAC addresses. No fingerprint matching merges records. Delete individual profiles or clear the catalogue under **Local profile**. Catalogue export is separate from experiment replay. Clear site permissions separately in Chrome. Treat every export as sensitive, including raw payloads and free text.
 
 Hiding the page stops scanning, watching, recording and the GATT link. Stop recording alone leaves live inspection running. Disconnect stops the selected link and its subscriptions. Stop the broad scan separately.
 
@@ -36,5 +53,7 @@ Use an HTTPS deployment of this revision and an authorised test peripheral with 
 | Recording | Set baseline, mark an action, change a value, snapshot, export and reimport. Compare byte offsets and lengths. | Unrun |
 | Cleanup | Cancel during reads, power off the peripheral, reconnect, then hide the page. Check subscriptions, recording and scan stop. | Unrun |
 | Catalogue | Save a label, reload, export, delete and clear. Confirm unlabelled devices are absent after reload. | Unrun |
+| Matrix | Compare API presence to outcomes. Deny one operation, inspect errors and compare two devices or firmware snapshots. | Unrun |
+| Audit and benchmark | Report a prompt only if seen. Time a connection, run three reads, cancel mid-run and verify cleanup. | Unrun |
 
 Cloud Chromium on Linux reported a secure context with Web Bluetooth absent. At 360 CSS pixels the page fit the viewport and missing scan and chooser APIs produced local errors. Synthetic browser checks exercised IndexedDB upgrade, profile reload, independent scan and watch feeds, reads, subscriptions and snapshot replay. These checks provide no evidence of radio compatibility.

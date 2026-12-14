@@ -4,16 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>BLE Lab</title>
-    <link rel="stylesheet" href="style.css?v=06" />
+    <link rel="stylesheet" href="style.css?v=07" />
   </head>
   <body>
     <header id="top">
-      <h1>BLE Lab <small>0.6.0</small></h1>
-      <p>Device workbench · read-only</p>
+      <h1>BLE Lab <small>0.7.0</small></h1>
+      <p>Capability matrix · read-only workbench</p>
     </header>
     <nav>
-      <a href="#bench">Catalogue</a><a href="#inspector">Inspector</a
-      ><a href="#experiments">Experiments</a><a href="#ads">Advertisements</a>
+      <a href="#matrix">Matrix</a> <a href="#bench">Catalogue</a
+      ><a href="#inspector">Inspector</a><a href="#experiments">Experiments</a
+      ><a href="#ads">Advertisements</a>
     </nav>
     <section>
       <h2>Browser capabilities</h2>
@@ -71,6 +72,51 @@
         <p id="storage" role="status"></p>
       </details>
     </section>
+    <section id="matrix">
+      <h2>Capability matrix</h2>
+      <p id="subject"></p>
+      <p class="muted">
+        Only authorised services are visible. Unknowns may reflect browser
+        limits. Expand a row for sources and raw observations.
+      </p>
+      <label
+        >View<select id="scope">
+          <option>Device</option>
+          <option>Browser</option>
+          <option>Audit</option>
+        </select></label
+      >
+      <label>Compare with<select id="against"></select></label>
+      <div class="filters">
+        <label
+          >Status<select id="state">
+            <option value="">All statuses</option>
+          </select></label
+        >
+        <label
+          >Search evidence<input
+            id="search"
+            type="search"
+            placeholder="UUID, hex or error"
+        /></label>
+      </div>
+      <details>
+        <summary>Save, report or export</summary>
+        <label
+          >Session or firmware label<input id="revision" maxlength="80"
+        /></label>
+        <button id="capture">Save matrix to labelled profile</button>
+        <button id="pairing">I saw a pairing prompt</button>
+        <button id="json">Export matrix JSON</button
+        ><button id="report">Readable report</button>
+        <p id="notice" role="status"></p>
+      </details>
+      <p id="audit"></p>
+      <p id="rowCount"></p>
+      <div id="rows"></div>
+      <a href="#inspector">Inspect GATT</a> ·
+      <a href="#experiments">Experiment history</a>
+    </section>
     <section id="inspector">
       <h2>Read-only inspector</h2>
       <button id="watch">Watch advertisements</button
@@ -85,6 +131,16 @@
         </select></label
       >
       <button id="readAll">Read accessible values (max 64)</button>
+      <details>
+        <summary>Benchmark an owned device</summary>
+        <p>
+          Time one normal connection or three spaced reads. Cancel disconnects
+          the device.
+        </p>
+        <button id="timeConnect">Time connection</button
+        ><button id="cancelBench">Cancel benchmark</button>
+        <pre id="timings"></pre>
+      </details>
       <div id="gatt"></div>
     </section>
     <section id="experiments">
@@ -166,6 +222,6 @@
       >
       <div id="devices"></div>
     </section>
-    <script type="module" src="js/app.js?v=06"></script>
+    <script type="module" src="js/app.js?v=07"></script>
   </body>
 </html>
