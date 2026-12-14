@@ -82,7 +82,7 @@ export function clearSessions() {
 }
 export function focusDevice(key, device) {
   selected = key;
-  $('scope').value = key ? 'Device' : 'Browser';
+
   $('against').value = '';
   if (key) {
     if (!sessions.has(key)) {
@@ -210,6 +210,10 @@ function render() {
   const wanted = $('state').value,
     query = $('search').value.toLowerCase();
   const container = $('rows');
+  const focused = container.contains(document.activeElement)
+    ? document.activeElement
+    : null;
+  const focusedKey = focused?.closest('details')?.dataset.key;
   const expanded = new Map(
     [...container.querySelectorAll('details[open]')].map((d) => [
       d.dataset.key,
@@ -297,7 +301,19 @@ function render() {
   container.replaceChildren(fragment);
   for (const d of container.querySelectorAll('details[open]'))
     d.querySelector('pre').scrollTop = expanded.get(d.dataset.key);
-  $('rowCount').textContent = count + ' capabilities · expand for evidence';
+  if (focusedKey) {
+    const replacement = [...container.children].find(
+      (row) => row.dataset.key === focusedKey,
+    );
+    replacement
+      ?.querySelector(focused.localName)
+      ?.focus({ preventScroll: true });
+  }
+  $('rowCount').textContent = count
+    ? count + ' capabilities · expand for evidence'
+    : events.length
+      ? 'No matches. Check your status and search filters.'
+      : 'Select a device to see evidence.';
 }
 export function initMatrix(profiles, save, download, experiment) {
   saved = profiles;
@@ -306,7 +322,8 @@ export function initMatrix(profiles, save, download, experiment) {
   for (const key of ['scope', 'state', 'search', 'against'])
     $(key).oninput = render;
   setInterval(() => {
-    if (dirty && !document.hidden) render();
+    if (dirty && !document.hidden && $('matrix').getClientRects().length)
+      render();
   }, 1000);
   const notice = (text) => ($('notice').textContent = text);
   $('capture').onclick = async () => {

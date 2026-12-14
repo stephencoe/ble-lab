@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+- Organise the workbench into Devices, Inspector, Lab, Audit and Browser with mobile bottom navigation, a desktop sidebar and persistent session status.
+- Unify device search and filters. Group GATT details into a tree and expose saved evidence under Profile.
+- Add a timestamped event picker and inline byte differences alongside raw experiment data.
+- Keep Bluetooth operations, visibility cleanup and storage formats unchanged.
+
 ## 0.7.0
 - Add evidence-backed browser, device and audit views with raw drill-down, filters and comparisons.
 - Retain optional matrix snapshots and associated experiments in IndexedDB v3. Export JSON or a readable report.
