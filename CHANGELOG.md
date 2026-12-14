@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+- Replace the remaining radar module with a mobile device workbench while retaining signal diagnostics and scan comparisons.
+- Add opt-in IndexedDB profiles, independent browser capability checks and authorised device reuse.
+- Explore read-only GATT values and descriptors, subscribe explicitly and record bounded experiments with byte diffs and JSON replay.
+- Document local storage, cleanup and pending Android Chrome hardware checks.
+
 ## 0.5.0
 - Replace illustrative radar with RSSI meter and time-aligned comparison.
 - Add in-memory session comparison and observed packet gaps.

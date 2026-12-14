@@ -1,7 +1,171 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BLE Lab</title><link rel="stylesheet" href="style.css?v=05"></head><body>
-<header><h1>BLE Lab <small>0.5.1</small></h1><p>Local Bluetooth discovery experiment</p></header>
-<section><h2>Browser capabilities</h2><pre id="capabilities"></pre><p id="status" role="status">Ready</p><button id="start">Start scanning</button><button id="stop" disabled>Stop</button><button id="clear">Clear</button><button id="export">Export JSON</button><p class="muted">Observations stay in memory. Export only data you have permission to retain or share.</p></section>
-<section class="metrics"><div><strong id="total">0</strong>Devices</div><div><strong id="active">0</strong>Active (10s)</div><div><strong id="packets">0</strong>Packets</div></section><section><h2>Signal diagnostics</h2><p class="muted">Relative signal only. Select your own devices.</p><label>Find device (green)<select id="target"><option value="">Choose a device</option></select></label><meter id="meter" min="0" max="1" value="0"></meter><p id="finder-info"></p><button id="sound">Enable finder sound</button><label>Compare device (blue)<select id="other"><option value="">Choose a device</option></select></label><canvas id="comparison" width="640" height="160"></canvas><p class="muted">Last 60 seconds · −110 to −30 dBm</p></section><section><h2>Session comparison</h2><button id="baseline">Save baseline & clear</button><button id="compare">Compare current scan</button><pre id="comparison-result"></pre><p class="muted">In-memory only. Rotating device identifiers may appear as new devices.</p></section><section><h2>Advertisements <span id="count"></span></h2><label>Filter name or service <input id="filter" type="search"></label><label>Minimum RSSI <input id="threshold" type="number" min="-127" max="0" value="-110"></label><label>Sort by <select id="sort"><option value="stable" selected>Discovery order</option><option value="signal">Average signal</option><option value="packets">Packet count</option><option value="recent">Last seen</option></select></label><div id="devices"></div></section>
-<section><h2>Read-only GATT explorer</h2><p>Connect only to equipment you own or have permission to inspect. Chrome requires service access to be requested in advance.</p><label>Optional service UUIDs (comma separated)<input id="services" placeholder="180f, 180a"></label><button id="inspect">Connect to device</button><button id="disconnect">Disconnect</button><pre id="gatt"></pre></section>
-<script type="module" src="js/app.js?v=051"></script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>BLE Lab</title>
+    <link rel="stylesheet" href="style.css?v=06" />
+  </head>
+  <body>
+    <header id="top">
+      <h1>BLE Lab <small>0.6.0</small></h1>
+      <p>Device workbench · read-only</p>
+    </header>
+    <nav>
+      <a href="#bench">Catalogue</a><a href="#inspector">Inspector</a
+      ><a href="#experiments">Experiments</a><a href="#ads">Advertisements</a>
+    </nav>
+    <section>
+      <h2>Browser capabilities</h2>
+      <details>
+        <summary>API support</summary>
+        <pre id="capabilities"></pre>
+      </details>
+      <p id="status" role="status">Ready</p>
+      <button id="availability">Check adapter</button
+      ><button id="start">Start scanning</button
+      ><button id="stop" disabled>Stop scan</button
+      ><button id="clear">Clear</button><button id="export">Export JSON</button>
+      <p class="muted">
+        Scans stay in memory. Labelled profiles persist locally. Export only
+        data you have permission to retain or share.
+      </p>
+    </section>
+    <section class="metrics">
+      <div><strong id="total">0</strong>Devices</div>
+      <div><strong id="active">0</strong>Active (10s)</div>
+      <div><strong id="packets">0</strong>Packets</div>
+    </section>
+    <section id="bench">
+      <h2>Device catalogue</h2>
+      <p>
+        Only inspect devices you own or have permission to use. Choose a device
+        or open an advertisement below.
+      </p>
+      <details>
+        <summary>Services to request in chooser</summary>
+        <div id="standard"></div>
+        <label
+          >Additional service UUIDs, comma separated<input
+            id="services"
+            placeholder="180f, 180a"
+        /></label>
+      </details>
+      <button id="inspect">Choose device</button
+      ><button id="reuse">List authorised devices</button>
+      <label
+        >Selected device<select id="device">
+          <option value="">Select a device</option>
+        </select></label
+      >
+      <pre id="identity"></pre>
+      <details>
+        <summary>Local profile</summary>
+        <label>Label<input id="label" maxlength="80" /></label
+        ><label>Room<input id="room" maxlength="80" /></label
+        ><label>Notes<input id="notes" maxlength="1000" /></label>
+        <button id="save">Save profile</button
+        ><button id="remove">Delete profile</button
+        ><button id="catalogExport">Export catalogue</button
+        ><button id="erase">Clear catalogue</button>
+        <p id="storage" role="status"></p>
+      </details>
+    </section>
+    <section id="inspector">
+      <h2>Read-only inspector</h2>
+      <button id="watch">Watch advertisements</button
+      ><button id="unwatch">Stop watch</button
+      ><button id="connect">Connect GATT</button
+      ><button id="disconnect">Cancel & disconnect</button>
+      <p id="operation" role="status"></p>
+      <label
+        >Integer order at offset zero<select id="order">
+          <option>Little endian</option>
+          <option>Big endian</option>
+        </select></label
+      >
+      <button id="readAll">Read accessible values (max 64)</button>
+      <div id="gatt"></div>
+    </section>
+    <section id="experiments">
+      <h2>Experiments</h2>
+      <p>
+        Record the selected device only. Stops at 200 events or when hidden.
+        Snapshots capture the latest observed bytes.
+      </p>
+      <button id="record">New baseline</button
+      ><button id="snapshot">Snapshot</button
+      ><button id="finish">Stop recording</button>
+      <label
+        >Event<input
+          id="note"
+          maxlength="160"
+          placeholder="e.g. button pressed" /></label
+      ><button id="mark">Add marker</button>
+      <p id="progress" role="status"></p>
+      <label
+        >Replay event<input
+          type="range"
+          id="timeline"
+          min="0"
+          max="0"
+          value="0"
+      /></label>
+      <pre id="event"></pre>
+      <button id="download">Export experiment</button>
+      <label
+        >Import experiment JSON<input id="upload" type="file" accept=".json"
+      /></label>
+    </section>
+    <section>
+      <h2>Signal diagnostics</h2>
+      <p class="muted">Relative signal only. Select your own devices.</p>
+      <label
+        >Find device (green)<select id="target">
+          <option value="">Choose a device</option>
+        </select></label
+      ><meter id="meter" min="0" max="1" value="0"></meter>
+      <p id="finder-info"></p>
+      <button id="sound">Enable finder sound</button
+      ><label
+        >Compare device (blue)<select id="other">
+          <option value="">Choose a device</option>
+        </select></label
+      ><canvas id="comparison" width="640" height="160"></canvas>
+      <p class="muted">Last 60 seconds · −110 to −30 dBm</p>
+    </section>
+    <section>
+      <h2>Session comparison</h2>
+      <button id="baseline">Save baseline & clear</button
+      ><button id="compare">Compare current scan</button>
+      <pre id="comparison-result"></pre>
+      <p class="muted">
+        In-memory only. Rotating device identifiers may appear as new devices.
+      </p>
+    </section>
+    <section id="ads">
+      <a href="#top">Back to scanner</a>
+      <h2>Advertisements <span id="count"></span></h2>
+      <label>Filter name or service <input id="filter" type="search" /></label
+      ><label
+        >Minimum RSSI
+        <input
+          id="threshold"
+          type="number"
+          min="-127"
+          max="0"
+          value="-110" /></label
+      ><label
+        >Sort by
+        <select id="sort">
+          <option value="stable" selected>Discovery order</option>
+          <option value="signal">Average signal</option>
+          <option value="packets">Packet count</option>
+          <option value="recent">Last seen</option>
+        </select></label
+      >
+      <div id="devices"></div>
+    </section>
+    <script type="module" src="js/app.js?v=06"></script>
+  </body>
+</html>
