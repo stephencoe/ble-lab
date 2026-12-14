@@ -47,6 +47,7 @@ export function profile(old = {}, fields = {}, r = {}) {
     lastSeen: Math.max(old.lastSeen ?? 0, r.lastSeen ?? 0) || Date.now(),
     uuids,
     fingerprints: [...fingerprints].slice(-32),
+    snapshots: old.snapshots ?? [],
   };
 }
 export async function catalogue() {
@@ -55,7 +56,7 @@ export async function catalogue() {
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
-  const open = indexedDB.open('ble-lab', 2);
+  const open = indexedDB.open('ble-lab', 3);
   open.onupgradeneeded = (e) => {
     if (!e.oldVersion)
       open.result.createObjectStore('devices', { keyPath: 'id' });

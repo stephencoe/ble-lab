@@ -1,3 +1,19 @@
+import {
+  add,
+  track,
+  clearSessions,
+  focusDevice,
+  initMatrix,
+  options,
+} from './matrix.js';
+import {
+  instance,
+  benchmark,
+  properties,
+  decodeValue,
+  standard,
+  summary,
+} from './evidence.js';
 import { observe, hex } from './model.js';
 import { Scanner, capabilities } from './scanner.js';
 import { describe, chart, changes } from './dashboard.js';
@@ -17,6 +33,13 @@ const scanner = new Scanner((event) => {
   if (!records.has(id) && records.size >= 500) return;
   const previous = records.get(id);
   const next = observe(previous, event);
+  next.advertisementFields = {
+    name: event.name ?? null,
+    appearance: event.appearance ?? null,
+    uuids: event.uuids ?? null,
+    txPower: event.txPower ?? null,
+  };
+
   next.signal = [
     ...(previous?.signal ?? []),
     ...(next.rssi === null ? [] : [next.rssi]),
@@ -186,7 +209,13 @@ $('capabilities').textContent = JSON.stringify(capabilities(), null, 2);
 $('availability').onclick = action(
   async () =>
     status(
-      (await call(navigator.bluetooth, 'getAvailability'))
+      (await track(
+        '',
+        'getAvailability',
+        'getAvailability',
+        () => call(navigator.bluetooth, 'getAvailability'),
+        (decoded) => ({ decoded }),
+      ))
         ? 'Adapter available'
         : 'Adapter unavailable',
     ),
@@ -195,7 +224,16 @@ $('availability').onclick = action(
 $('start').onclick = async () => {
   $('start').disabled = true;
   try {
-    if (!(await scanner.start())) return;
+    if (
+      !(await track(
+        '',
+        'requestLEScan',
+        'requestLEScan',
+        () => scanner.start(),
+        (started) => ({ status: started ? 'verified' : 'unknown' }),
+      ))
+    )
+      return;
     $('stop').disabled = false;
     status('Scanning — maximum 500 devices per session');
   } catch (error) {
@@ -221,6 +259,7 @@ $('clear').onclick = () => {
   for (const key of records.keys())
     if (key !== id && !saved.has(key)) devices.delete(key);
   records.clear();
+  clearSessions();
   diagnostics.reset();
   rows.clear();
   $('devices').replaceChildren();
@@ -286,11 +325,13 @@ function button(text, fn) {
 }
 function download(name, data) {
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify(data)], { type: 'application/json' }),
+    new Blob([typeof data === 'string' ? data : JSON.stringify(data)], {
+      type: typeof data === 'string' ? 'text/plain' : 'application/json',
+    }),
   );
   const a = document.createElement('a');
   a.href = url;
-  a.download = name + '.json';
+  a.download = name + (typeof data === 'string' ? '.txt' : '.json');
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -305,13 +346,22 @@ function refresh() {
     $('device').add(new Option(title + ' · ' + key.slice(-6), key));
   }
   $('device').value = id;
-  $('identity').textContent = JSON.stringify(saved.get(id) ?? { id }, null, 2);
+  const { snapshots, ...identity } = saved.get(id) ?? { id };
+  $('identity').textContent = JSON.stringify(identity, null, 2);
+  options();
 }
 const storage = (s) => ($('storage').textContent = s);
 for (const key of ['save', 'erase', 'remove', 'catalogExport'])
   $(key).disabled = true;
 action(async () => {
-  db = await catalogue();
+  db = await track(
+    '',
+    'Local storage',
+    'indexedDB.open',
+    catalogue,
+    () => ({ decoded: 'IndexedDB v3' }),
+    { provenance: 'IndexedDB' },
+  );
   for (const item of await db('getAll')) saved.set(item.id, item);
   refresh();
   for (const key of ['save', 'erase', 'remove', 'catalogExport'])
@@ -326,6 +376,7 @@ $('save').onclick = action(async () => {
   );
   await db('put', entry);
   saved.set(entry.id, entry);
+  if (id === entry.id) focusDevice(id, devices.get(id));
   refresh();
   storage('Saved locally');
 }, storage);
@@ -344,7 +395,7 @@ for (const key of ['remove', 'erase'])
     storage('Deleted');
   }, storage);
 $('catalogExport').onclick = () =>
-  download('catalogue', { version: 2, devices: [...saved.values()] });
+  download('catalogue', { version: 3, devices: [...saved.values()] });
 function shutdown() {
   generation++;
   rec.active = false;
@@ -371,6 +422,7 @@ function select(key) {
   );
   if (records.has(id)) advertisement(records.get(id), devices.get(id));
   updateServices();
+  focusDevice(key, devices.get(key));
 }
 function openDevice(key) {
   select(key);
@@ -406,16 +458,29 @@ $('inspect').onclick = action(async () => {
       .filter(Boolean),
   ].map((s) => (/^[0-9a-f]{4,8}$/i.test(s) ? parseInt(s, 16) : s));
   const token = generation;
-  const d = await call(navigator.bluetooth, 'requestDevice', {
-    acceptAllDevices: true,
-    optionalServices,
-  });
+  const d = await track(
+    '',
+    'requestDevice',
+    'requestDevice',
+    () =>
+      call(navigator.bluetooth, 'requestDevice', {
+        acceptAllDevices: true,
+        optionalServices,
+      }),
+    () => ({ decoded: { optionalServices } }),
+  );
   if (token !== generation || document.hidden) return;
   devices.set(d.id, d);
   select(d.id);
 });
 $('reuse').onclick = action(async () => {
-  const list = await call(navigator.bluetooth, 'getDevices');
+  const list = await track(
+    '',
+    'getDevices',
+    'getDevices',
+    () => call(navigator.bluetooth, 'getDevices'),
+    (list) => ({ decoded: list.length }),
+  );
   for (const d of list) devices.set(d.id, d);
   refresh();
   message(list.length + ' authorised. Select one or use Choose device.');
@@ -425,6 +490,9 @@ function current() {
   if (!d) throw Error('Choose a device first. Saved IDs do not grant access.');
   return (link ??= new Link(d, () => {
     if (!link) return;
+    add(d.id, 'Disconnected', 'observed', 'Link closed', {
+      provenance: 'Workbench',
+    });
     link = null;
     shutdown();
     message('Disconnected');
@@ -437,9 +505,11 @@ $('disconnect').onclick = () => {
 $('watch').onclick = action(async () => {
   const l = current();
   if (l.watching) return;
-  await l.watch((event) => {
-    if (!scanner.scan?.active) scanner.listener(event);
-  });
+  await track(id, 'watchAdvertisements', 'watchAdvertisements', () =>
+    l.watch((event) => {
+      if (!scanner.scan?.active) scanner.listener(event);
+    }),
+  );
   if (l === link) {
     message('Watching advertisements');
   }
@@ -479,6 +549,34 @@ function advertisement(r, d) {
     db('observe', r).catch((e) => storage(failure(e)));
   }
   if (r.id !== id) return;
+  const source = 'advertisementreceived';
+  const ad = { time: r.lastSeen };
+  for (const [key, value] of Object.entries({
+    RSSI: r.rssi,
+    'TX power': r.txPower === -128 ? null : r.txPower,
+    'Observed gap (ms)': r.intervals.at(-1) ?? null,
+    'Advertised UUIDs': r.advertisementFields.uuids,
+    'Advertised name': r.advertisementFields.name,
+    Appearance: r.advertisementFields.appearance,
+    'Packet count': r.count,
+  })) {
+    add(id, key, value == null ? 'unknown' : 'observed', source, {
+      ...ad,
+      decoded: value,
+      ...(key === 'TX power'
+        ? { reported: r.advertisementFields.txPower }
+        : {}),
+    });
+  }
+  for (const field of ['manufacturerData', 'serviceData'])
+    for (const [key, raw] of Object.entries(r[field]))
+      add(id, field + ' · ' + key, 'observed', source, {
+        ...ad,
+        raw,
+        decoded: interpret(raw),
+        service: field === 'serviceData' ? key : null,
+      });
+
   const next = {};
   for (const [k, v] of Object.entries(values))
     if (!k.startsWith('ad/')) next[k] = v;
@@ -496,6 +594,7 @@ $('record').onclick = action(() => {
     return;
   }
   rec.start(values);
+  recordedDevice = id;
   $('timeline').value = 0;
   replay();
 });
@@ -512,12 +611,27 @@ $('upload').onchange = action(
     const file = $('upload').files[0];
     if (!file || file.size > 8000000) throw Error('Select JSON under 8 MB');
     rec.load(JSON.parse(await file.text()));
+    recordedDevice = null;
     $('timeline').value = 0;
     replay();
   },
   (s) => ($('progress').textContent = s),
 );
-function showValue(l, obj, path, canRead, notify) {
+function showValue(l, obj, path, canRead, notify, context) {
+  const key = l.device.id;
+  const info = (view) => ({
+    raw: hex(view),
+    decoded: decodeValue(obj.uuid, hex(view)),
+  });
+  const readValue = () =>
+    track(
+      key,
+      'Read · ' + path,
+      'readValue',
+      () => l.run(obj, 'readValue'),
+      info,
+      context,
+    );
   const row = document.createElement('article'),
     output = document.createElement('pre'),
     error = document.createElement('p');
@@ -536,6 +650,14 @@ function showValue(l, obj, path, canRead, notify) {
   function receive(view, kind) {
     if (link !== l) return;
     values[path] = hex(view);
+    if (kind === 'notification')
+      add(
+        key,
+        'Notification · ' + path,
+        'observed',
+        'characteristicvaluechanged',
+        { ...context, ...info(view) },
+      );
     display();
     log(kind, path);
   }
@@ -543,10 +665,10 @@ function showValue(l, obj, path, canRead, notify) {
   const report = (s) => (error.textContent = s);
   if (canRead) {
     const read = async () => {
-      if (reading) return;
+      if (reading || bench) return;
       reading = true;
       try {
-        receive(await l.run(obj, 'readValue'), 'read');
+        receive(await readValue(), 'read');
         report('');
       } catch (e) {
         report(failure(e));
@@ -555,14 +677,44 @@ function showValue(l, obj, path, canRead, notify) {
       }
     };
     readers.push(read);
-    row.append(button('Read', read));
+    row.append(
+      button('Read', read),
+      button('Benchmark 3 reads', async () => {
+        if (bench || l.busy) throw Error('Operation in progress');
+        if (l.subs.has(obj))
+          throw Error(
+            'Unsubscribe before timing reads on this characteristic.',
+          );
+        bench = l;
+        $('timings').textContent = 'Timing reads…';
+        const result = await benchmark(
+          async () => receive(await readValue(), 'read'),
+          l.abort.signal,
+        );
+        bench = null;
+        timings(key, 'Reads · ' + path, result);
+        if (result.stopped) l.close();
+      }),
+    );
   }
   if (notify) {
     const toggle = button('Subscribe', async () => {
       try {
-        await l.toggle(obj, (e) => {
-          if (!reading) receive(e.target.value, 'notification');
-        });
+        if (bench) throw Error('Wait for the benchmark to finish.');
+        const operation = l.subs.has(obj)
+          ? 'stopNotifications'
+          : 'startNotifications';
+        await track(
+          key,
+          operation + ' · ' + path,
+          operation,
+          () =>
+            l.toggle(obj, (e) => {
+              if (!reading) receive(e.target.value, 'notification');
+            }),
+          undefined,
+          context,
+        );
         toggle.textContent = l.subs.has(obj) ? 'Unsubscribe' : 'Subscribe';
         report('');
       } catch (e) {
@@ -580,16 +732,68 @@ $('readAll').onclick = action(async () => {
     await read();
   }
 });
-$('connect').onclick = action(async () => {
+let bench, recordedDevice;
+function timings(key, cap, result) {
+  $('timings').textContent = JSON.stringify(result, null, 2);
+  add(
+    key,
+    'Benchmark · ' + cap,
+    result.errors ? 'failed' : result.stopped ? 'unknown' : 'verified',
+    'Benchmark',
+    { decoded: result, provenance: 'Performance clock' },
+  );
+}
+$('cancelBench').onclick = () => bench?.close();
+$('timeConnect').onclick = action(() => connect(true));
+$('connect').onclick = action(() => connect(false));
+async function connect(timed) {
   const l = current();
   if (l.busy || l.device.gatt?.connected)
     throw Error('Disconnect before reconnecting');
   message('Connecting…');
-  const server = await l.run(l.device.gatt, 'connect');
+  const key = l.device.id;
+  if (bench) throw Error('Benchmark already running');
+  if (timed) bench = l;
+  const start = performance.now();
+  let server;
+  try {
+    server = await track(key, 'connect', 'connect', () =>
+      l.run(l.device.gatt, 'connect'),
+    );
+    if (timed)
+      timings(
+        key,
+        'Connection',
+        summary([Math.round(performance.now() - start)]),
+      );
+  } catch (e) {
+    if (timed) {
+      timings(key, 'Connection', {
+        ...summary([], e.name === 'AbortError' ? 0 : 1),
+        stopped: e.message,
+      });
+      l.close();
+    }
+    throw e;
+  } finally {
+    if (timed) bench = null;
+  }
+
   const panel = $('gatt');
   async function list(target, key, path) {
     try {
-      return await l.run(target, key);
+      const context = {
+        service: target.service?.uuid ?? target.uuid ?? null,
+        characteristic: target.service ? target.uuid : null,
+      };
+      return await track(
+        l.device.id,
+        key + (path === 'GATT' ? '' : ' · ' + path),
+        key,
+        () => l.run(target, key),
+        (items) => ({ decoded: items.map((item) => item.uuid).sort() }),
+        context,
+      );
     } catch (e) {
       if (link !== l) throw e;
       panel.append(
@@ -601,23 +805,35 @@ $('connect').onclick = action(async () => {
   }
   const groups = await list(server, 'getPrimaryServices', 'GATT');
   for (const [i, s] of groups.entries()) {
-    const service = i + ' ' + s.uuid;
+    const service = instance(groups, i);
     panel.append(document.createElement('hr'), service);
-    for (const [j, c] of (
-      await list(s, 'getCharacteristics', service)
-    ).entries()) {
-      const path = service + '/' + j + ' ' + c.uuid;
-      const props = [
-        'broadcast',
-        'read',
-        'write',
-        'writeWithoutResponse',
-        'notify',
-        'indicate',
-        'authenticatedSignedWrites',
-        'reliableWrite',
-        'writableAuxiliaries',
-      ].filter((k) => c.properties?.[k]);
+    add(key, 'Service · ' + service, 'observed', 'getPrimaryServices', {
+      service: s.uuid,
+      decoded: s.uuid,
+    });
+    const characteristics = await list(s, 'getCharacteristics', service);
+    for (const [j, c] of characteristics.entries()) {
+      const path = service + '/' + instance(characteristics, j);
+      const declared = properties(c.properties);
+      const context = { service: s.uuid, characteristic: c.uuid };
+      const props = Object.keys(declared).filter((k) => declared[k]);
+      add(
+        key,
+        (standard(c.uuid) ?? 'Characteristic') + ' · ' + path,
+        'declared',
+        'getCharacteristics',
+        { ...context, decoded: declared },
+      );
+      if (declared.read)
+        add(key, 'Read · ' + path, 'not-tested', 'Discovered', context);
+      if (declared.notify || declared.indicate)
+        add(
+          key,
+          'startNotifications · ' + path,
+          'not-tested',
+          'Discovered',
+          context,
+        );
       panel.append(document.createElement('p'), props.join(' · '));
       showValue(
         l,
@@ -625,15 +841,38 @@ $('connect').onclick = action(async () => {
         path,
         c.properties?.read,
         c.properties?.notify || c.properties?.indicate,
+        context,
       );
-      for (const [k, d] of (await list(c, 'getDescriptors', path)).entries())
-        showValue(l, d, path + '/' + k + ' ' + d.uuid, true, false);
+      const descriptors = await list(c, 'getDescriptors', path);
+      for (const [k, d] of descriptors.entries()) {
+        const descriptorPath = path + '/' + instance(descriptors, k),
+          details = { ...context, descriptor: d.uuid };
+        add(
+          key,
+          'Descriptor · ' + descriptorPath,
+          'observed',
+          'getDescriptors',
+          { ...details, decoded: d.uuid },
+        );
+        showValue(l, d, descriptorPath, true, false, details);
+      }
     }
   }
   if (link === l)
     message(
       groups.length + ' authorised services. To request more, use the chooser.',
     );
-});
+}
+initMatrix(
+  saved,
+  async (entry) => {
+    await db('put', entry);
+    saved.set(entry.id, entry);
+    refresh();
+  },
+  download,
+  (key) =>
+    key && key === recordedDevice ? structuredClone(rec.export()) : null,
+);
 select('');
 render();

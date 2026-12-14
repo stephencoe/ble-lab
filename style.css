@@ -197,3 +197,54 @@ a {
   display: inline-block;
   padding: 12px 0;
 }
+#matrix {
+  border-color: #418880;
+}
+#subject,
+#rowCount {
+  color: #5eead4;
+}
+.filters {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 10px;
+}
+.filters label {
+  min-width: 0;
+}
+#rows summary {
+  display: grid;
+  gap: 6px;
+  cursor: pointer;
+}
+#rows summary:before {
+  content: '＋ Evidence';
+  font-size: 0.76rem;
+  color: #aabdc8;
+}
+#rows details[open] summary:before {
+  content: '− Evidence';
+}
+#rows strong {
+  font-size: 0.95rem;
+}
+#rows span {
+  font-size: 0.86rem;
+  color: #5eead4;
+}
+#rows [data-status='denied'],
+#rows [data-status='failed'] {
+  color: #ffc58a;
+}
+#rows pre {
+  padding: 10px;
+  background: #101820;
+}
+@media (min-width: 560px) {
+  #rows summary {
+    grid-template-columns: 1fr 1fr;
+  }
+  #rows summary:before {
+    grid-column: 1/-1;
+  }
+}
