@@ -1,4 +1,4 @@
-# BLE Lab 0.9.0
+# BLE Lab 0.10.0
 
 A mobile-first, read-only Bluetooth Low Energy workbench. Use only with equipment you own or have permission to inspect.
 
@@ -20,6 +20,32 @@ The bottom navigation moves to the left on desktop. The top bar shows scanning, 
 
 In a matrix, use **Save, report or export** for snapshots and reports. Expand a row for retained observations, source errors and related experiment history. Stored profiles, evidence snapshots and recording formats from 0.7 remain compatible.
 
+## Guided diagnostics
+
+Open **Inspector → Diagnostics** on an authorised device. Save a provisional label in **Profile** first if you want persistent history. A saved browser ID alone does not grant access. Use **Choose device** or **List authorised devices** to obtain a live handle. Request relevant optional services before connecting.
+
+1. Stop any manual recording, watch or GATT connection. Leave a foreground scan running for advertisement tests if available. Otherwise BLE Lab tries the selected device’s advertisement watch API.
+2. Select **Guided suite** or an individual test. Review the prerequisites, set the observation window (1–120 seconds, default 30), confirm authorisation and tap **Run diagnostics**. Stay in the foreground. Choose characteristics when prompted. You can skip a choice or cancel the whole run.
+3. Expand results for metrics, operation errors, user reports and timestamped raw observations. Copy or export a single result or the complete JSON report. Select a saved session and a reference to compare matching tests, including their parameters. Check that characteristic paths and conditions match before comparing. An absent reference is unknown.
+
+| Step | What the result means |
+| --- | --- |
+| Advertisement baseline | Count of browser events, observed delivery gaps, RSSI distribution, advertised UUIDs, company IDs and byte changes. A quiet window is inconclusive. |
+| Connection probe | Browser GATT connection latency and outcome. The guided run reuses the link for subsequent tests. |
+| Service inventory | Authorised UUIDs, characteristics, all nine declared flags and descriptors. Browser access may hide services. |
+| Responsiveness | Pick a readable value for ten sequential reads with a one-second pause between attempts. Minimum, maximum and median use successful requests. Jitter is the mean absolute difference between successive successful durations. Success rate is successes divided by attempts. These are browser GATT timings, never radio ping or packet loss. |
+| Notification monitoring | Pick a notify or indicate characteristic. Frequency is delivered events per elapsed second. Raw values, intervals and changes are retained. Subscription configuration is the only permitted change. |
+| Recovery | Establish a link if needed, start observation, disconnect and measure time to the first delivered advertisement. No observation yields a null time. |
+| Reconnection | Up to three attempts, with two-second pauses. An unexpected disconnect or repeated errors stop the run. |
+| Physical interaction | Mark actions while watching advertisements, e.g. a remote button press, thermostat adjustment or power cycle. The experiment recorder flags changes within five seconds as hypotheses only. |
+| Controller coexistence | Use a second device or split screen to try a normal manufacturer-app action while connected. The report separates what you saw from whether BLE Lab still had a link. Switching away may stop the test. |
+
+**Limits and storage.** Successful means the operation completed, even if zero events arrived. Unsupported, skipped, denied, failed and cancelled outcomes retain their own context. Each step has a 90-second budget plus the configured window. Link operations have a ten-second timeout. Two consecutive failed reads or reconnects, repeated failed or denied steps, an unexpected disconnect, cancellation or a hidden document stop the sequence. Browser operations may settle after cancellation, so late connections are disconnected. An existing broad scan belongs to the user and continues after normal completion or cancellation. Hiding the page stops it.
+
+Packet and notification counts cover the window. Detailed samples and derived distributions, changes and intervals cover the first 200 events per window. Physical actions have a separate 100-marker limit and the Lab recorder keeps its existing 200-event bound. The five latest reports per saved profile include raw bytes and user-entered data. Unsaved profiles have temporary results only. Export before leaving or deleting a profile. Reports can contain sensitive identifiers and payloads.
+
+**Architecture.** The registry in `js/suite.js` defines IDs, prerequisites, parameters, required metric keys and execution handlers. New steps use the same abortable runner. The manual inspector and suite share authorised inventory traversal, UUID occurrence paths, Link cleanup, property decoding, timing summaries and the experiment recorder. The suite owns a separate Link only while manual operations are idle. UI prompts and history live in `js/suite-ui.js`. Matrix rows reference measured outcomes and separate user reports. Profile identity history summarises runs without merging IDs. Report format v1 is an additive field on IndexedDB v4 profiles. Saving updates the current profile in a transaction.
+
 ## Capability matrix
 
 Use **Browser** to inspect platform capabilities before choosing a peripheral. Open a scan result or select a device to switch to its live matrix. Expand a capability to see provenance, timestamp (Unix milliseconds), operation, latency, UUIDs, raw hex, interpreted bytes and errors where available. Search matches evidence including previous outcomes. A status filter can show an earlier matching attempt. Reports use the latest result and JSON includes retained history regardless of filters.
@@ -35,7 +61,7 @@ Use **Browser** to inspect platform capabilities before choosing a peripheral. O
 
 Select two devices in turn. Use **Compare with** to compare the current matrix to another live session or a saved snapshot. To compare firmware versions, save a labelled profile, enter a session label under **Save, report or export**, and save a matrix before changing firmware. Reconnect and choose that snapshot as the reference. Matching uses UUID paths and compares latest statuses, raw values, decodes and errors. Missing evidence is unknown. Changes alone do not establish their cause.
 
-The live window retains up to 12 records per capability and 1,500 per matrix. IndexedDB v3 upgrades labelled profiles in place. Saving a matrix explicitly retains up to five snapshots per profile, including its current locally recorded experiment when associated. Imported recordings remain separate. Matrix JSON v1 and catalogue JSON v3 can contain identifiers, serial numbers, raw payloads and experiment notes. Delete the profile to remove its saved snapshots. Reload to discard live evidence.
+The live window retains up to 12 records per capability and 1,500 per matrix. IndexedDB v4 upgrades labelled profiles in place. Saving a matrix explicitly retains up to five snapshots per profile, including its current locally recorded experiment when associated. Imported recordings remain separate. Matrix JSON v1 and catalogue JSON v4 can contain identifiers, serial numbers, raw payloads and experiment notes. Delete the profile to remove its saved snapshots. Reload to discard live evidence.
 
 ## Explore
 
@@ -67,6 +93,9 @@ Use an HTTPS deployment of this revision and an authorised test peripheral with 
 | Recording | Set baseline, mark an action, change a value, snapshot, export and reimport. Compare byte offsets and lengths. | Unrun |
 | Cleanup | Cancel during reads, power off the peripheral, reconnect, then hide the page. Check subscriptions, recording and scan stop. | Unrun |
 | Catalogue | Save a label, reload, export, delete and clear. Confirm unlabelled devices are absent after reload. | Unrun |
+| Exploration | Favourite, ignore, reload and restore a fixture. Verify copy fallback, chooser permissions and identity notes. | Unrun |
+| Guided diagnostics | Run all nine tests and each individually. Verify timing, grants, subscriptions, action markers and separate coexistence reports. Compare two sessions after reload. | Unrun |
+| Diagnostic cancellation | Cancel during reads, hide the tab and force an unexpected disconnect. Check for late updates, open links or subscriptions. | Unrun |
 | Matrix | Compare API presence to outcomes. Deny one operation, inspect errors and compare two devices or firmware snapshots. | Unrun |
 | Audit and benchmark | Report a prompt only if seen. Time a connection, run three reads, cancel mid-run and verify cleanup. | Unrun |
 
@@ -79,3 +108,5 @@ The 0.8 interface was checked in headless Chromium at 360 and 1280 CSS pixels. S
 Expand a device to copy its JSON or latest advertising payload. Clipboard failures provide selectable text. Native sharing appears where available. Review sensitive exports before sharing. **Connect** tries the live handle. Use **Choose again for service access** to grant services after a denial. A matching name only narrows chooser results. Advertising does not establish connectability. TX power −128 may mean unavailable and remains in raw data.
 
 **Favourite**, **Ignore** and **Restore** change the state of one opaque ID. Explicitly marking an unsaved device creates a provisional local profile. Ignored devices continue accumulating observations. Use **Ignored** or **All (including ignored)** to restore them. **Unidentified** includes unconfirmed devices except ignored ones. In Profile, record before/after proximity or power-cycle observations and confirm the label only after independent verification. A company or service ID cannot establish product identity. GATT name, model and manufacturer reads on saved profiles contribute to the last 40 identity records. IndexedDB v4 keeps existing labelled profiles and snapshots.
+
+The 0.10 guided suite completed at 360 CSS pixels in headless Chromium with synthetic advertisements, services and notifications. The run exercised ten timed reads, physical markers, controller reports, export, cancellation and comparison after reload. No Android BLE hardware was available.

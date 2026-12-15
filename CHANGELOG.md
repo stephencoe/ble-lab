@@ -1,4 +1,10 @@
 # Changelog
+
+## 0.10.0
+- Add nine individual and guided Inspector diagnostics with bounded execution, foreground cancellation and explicit user input.
+- Keep raw evidence, timings and user reports separate. Save, compare, copy and export diagnostic sessions from profiles and surface outcomes in the matrix.
+- Share service discovery with the GATT tree and preserve existing IndexedDB v4 profiles.
+
 ## 0.9.0
 - Add reversible catalogue states, copy and share, identity observations and direct connection from discovery.
 
