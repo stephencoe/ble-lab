@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>BLE Lab</title>
-    <link rel="stylesheet" href="style.css?v=08" />
+    <link rel="stylesheet" href="style.css?v=09" />
   </head>
   <body>
     <a class="skip" href="#main">Skip to workspace</a>
@@ -13,7 +13,7 @@
         <b
           ><svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M5 5l14 13-7 5V1l7 5L5 19" /></svg></b
-        >BLE Lab <small>v0.8.0</small>
+        >BLE Lab <small>v0.9.0</small>
       </div>
       <nav aria-label="Workspace">
         <a href="#devices"
@@ -63,7 +63,18 @@
         <button id="disconnect" hidden>Disconnect</button>
       </div>
     </header>
+    <dialog id="transfer">
+      <label
+        >Select and copy<textarea
+          id="transferText"
+          readonly
+          rows="10"
+        ></textarea>
+      </label>
+      <form method="dialog"><button>Close</button></form>
+    </dialog>
     <main tabindex="-1" id="main">
+      <p id="transferNotice" role="status"></p>
       <div id="alerts" role="status">
         <p id="status"></p>
         <p id="operation"></p>
@@ -130,7 +141,11 @@
             /></label>
             <label
               >Show<select id="kind">
-                <option value="all">All devices</option>
+                <option value="visible">Visible devices</option>
+                <option value="all">All (including ignored)</option>
+                <option value="favourite">Favourites</option>
+                <option value="unidentified">Unidentified</option>
+                <option value="ignored">Ignored</option>
                 <option value="saved">Saved</option>
                 <option value="seen">Observed</option>
                 <option value="connected">Connected</option>
@@ -149,6 +164,7 @@
               ><label
                 >Sort by
                 <select id="sort">
+                  <option value="label">Label</option>
                   <option value="stable" selected>Discovery order</option>
                   <option value="signal">Average signal</option>
                   <option value="packets">Packet count</option>
@@ -187,7 +203,8 @@
       </div>
       <div data-view="inspector">
         <div class="actions">
-          <button id="connect" class="primary">Connect GATT</button
+          <button id="grant">Choose again for service access</button
+          ><button id="connect" class="primary">Connect GATT</button
           ><button id="watch">Watch advertisements</button
           ><button id="unwatch">Stop watch</button>
         </div>
@@ -219,9 +236,31 @@
             <label>Label<input id="label" maxlength="80" /></label
             ><label>Room<input id="room" maxlength="80" /></label
             ><label>Notes<input id="notes" maxlength="1000" /></label>
-            <button id="save">Save profile</button
+            <label
+              ><input type="checkbox" id="confirmed" />I confirmed this device
+              identity</label
+            ><button id="save">Save profile</button
             ><button id="remove">Delete profile</button>
             <p id="storage" role="status"></p>
+          </details>
+          <details>
+            <summary>Identity evidence</summary>
+            <p>
+              Save a label first. Record a starting point, move nearby or
+              power-cycle your own device, then record the outcome. Vendor IDs
+              and signal changes are clues only. Confirm identity separately
+              above.
+            </p>
+            <label
+              >Action<select id="identityKind">
+                <option>Before</option>
+                <option>Power cycle</option>
+                <option>Proximity</option>
+              </select></label
+            ><label
+              >Observation<input id="identityNote" maxlength="200" /></label
+            ><button id="identityAdd">Record observation</button>
+            <pre id="identityLog"></pre>
           </details>
           <div id="archive"></div>
         </section>
@@ -368,6 +407,6 @@
         <a href="#lab">Experiment history</a>
       </section>
     </main>
-    <script type="module" src="js/app.js?v=08"></script>
+    <script type="module" src="js/app.js?v=09"></script>
   </body>
 </html>

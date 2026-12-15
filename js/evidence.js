@@ -89,6 +89,7 @@ export function compareRows(left, right) {
   });
 }
 const names = {
+  '2a00': 'Device name',
   '2a19': 'Battery level',
   '2a29': 'Manufacturer',
   '2a24': 'Model',
@@ -123,6 +124,7 @@ export function decodeValue(uuid, raw) {
     value = v.uint32 / 10 + ' Pa';
   else if (
     [
+      'Device name',
       'Manufacturer',
       'Model',
       'Serial number',

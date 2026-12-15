@@ -14,6 +14,7 @@ let selected = '',
   experimentFor,
   dirty = true;
 const get = (key) => (key ? (sessions.get(key) ?? []) : browser);
+export const evidenceFor = (key) => get(key).slice();
 export function add(key, cap, status, operation, extra) {
   const e = evidence(key, cap, status, operation, extra);
   const events = get(key);
@@ -109,6 +110,8 @@ export function focusDevice(key, device) {
       decoded: {
         name: device?.name ?? null,
         label: saved.get(key)?.label ?? null,
+        confirmed: saved.get(key)?.confirmed ?? false,
+        identity: saved.get(key)?.identity ?? [],
         room: saved.get(key)?.room ?? null,
         profileUUIDs: saved.get(key)?.uuids ?? [],
       },

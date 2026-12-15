@@ -1,4 +1,6 @@
 # Changelog
+## 0.9.0
+- Add reversible catalogue states, copy and share, identity observations and direct connection from discovery.
 
 ## 0.8.0
 - Organise the workbench into Devices, Inspector, Lab, Audit and Browser with mobile bottom navigation, a desktop sidebar and persistent session status.

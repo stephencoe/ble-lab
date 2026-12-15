@@ -1,4 +1,12 @@
 import {
+  matchesKind,
+  transfer,
+  chooserOptions,
+  connectionPath,
+  identityObservation,
+} from './explore.js';
+import { evidenceFor } from './matrix.js';
+import {
   catalogueRow,
   workspace,
   branch,
@@ -95,13 +103,17 @@ function render() {
       catalogueRow(key, records.get(key), saved.get(key), devices.get(key)),
     )
     .sort((a, b) =>
-      $('sort').value === 'stable'
-        ? 0
-        : $('sort').value === 'packets'
-          ? b.count - a.count
-          : $('sort').value === 'recent'
-            ? b.lastSeen - a.lastSeen
-            : (b.average ?? -127) - (a.average ?? -127),
+      $('sort').value === 'label'
+        ? (saved.get(a.id)?.label || a.name).localeCompare(
+            saved.get(b.id)?.label || b.name,
+          )
+        : $('sort').value === 'stable'
+          ? 0
+          : $('sort').value === 'packets'
+            ? b.count - a.count
+            : $('sort').value === 'recent'
+              ? b.lastSeen - a.lastSeen
+              : (b.average ?? -127) - (a.average ?? -127),
     );
   $('total').textContent = keys.size;
   $('summary').textContent = id
@@ -133,10 +145,49 @@ function render() {
         document.createElement('strong'),
         document.createElement('small'),
       );
+      const key = record.id;
+      const actions = document.createElement('div');
+      const favourite = button('Favourite', () =>
+        setState(
+          key,
+          saved.get(key)?.state === 'favourite' ? 'default' : 'favourite',
+        ),
+      );
+      const ignore = button('Ignore', () =>
+        setState(
+          key,
+          saved.get(key)?.state === 'ignored' ? 'default' : 'ignored',
+        ),
+      );
+      const data = () => ({
+        id: key,
+        profile: saved.get(key),
+        observation: records.get(key),
+        evidence: evidenceFor(key),
+      });
+      actions.append(
+        favourite,
+        ignore,
+        button('Copy JSON', () => transfer(data())),
+        button('Copy payload', () => {
+          const r = records.get(key);
+          if (!r) throw Error('No payload observed');
+          return transfer({
+            manufacturerData: r.manufacturerData,
+            serviceData: r.serviceData,
+          });
+        }),
+      );
+      if (navigator.share)
+        actions.append(button('Share JSON', () => transfer(data(), true)));
       row.append(
         summary,
         button('Open inspector', () => openDevice(record.id)),
         document.createElement('div'),
+      );
+      row.append(
+        button('Connect', () => direct(key)),
+        actions,
       );
       branch(row, 'Raw observation & profile').append(
         document.createElement('pre'),
@@ -149,9 +200,7 @@ function render() {
       device = devices.get(record.id),
       kind = $('kind').value;
     row.hidden =
-      (kind === 'saved' && !profile) ||
-      (kind === 'seen' && !record.count) ||
-      (kind === 'connected' && !device?.gatt?.connected) ||
+      !matchesKind(kind, profile, !!record.count, !!device?.gatt?.connected) ||
       (record.rssi !== null && record.rssi < threshold) ||
       !(
         [profile?.label, profile?.room, record.id, record.name].join(' ') +
@@ -162,6 +211,12 @@ function render() {
       )
         .toLowerCase()
         .includes(query);
+    const actions = row.children[4];
+    actions.children[0].textContent =
+      profile?.state === 'favourite' ? 'Remove favourite' : 'Favourite';
+    actions.children[1].textContent =
+      profile?.state === 'ignored' ? 'Restore' : 'Ignore';
+    actions.children[3].disabled = !record.count;
     if (!row.hidden) visible++;
     const title = profile?.label || record.name;
     if (row.firstChild.firstChild.textContent !== title)
@@ -206,10 +261,10 @@ function render() {
         : '—') +
       ' | ' +
       record.changeCount +
-      ' payload changes | last seen ' +
-      Math.floor((Date.now() - record.lastSeen) / 1000) +
-      's ago';
+      ' payload changes · Vendor/service clues only, product unknown';
     panel.replaceChildren(caption, chart(record.signal));
+    if (record.txPower === -128)
+      panel.append('TX power −128 · likely unavailable');
     if (row.open) {
       for (const match of decode(record)) {
         const p = document.createElement('p');
@@ -352,7 +407,7 @@ $('filter').oninput = render;
 $('threshold').oninput = render;
 $('sort').onchange = render;
 setInterval(() => {
-  if (dirty || records.size) render();
+  if (dirty || records.size || saved.size) render();
   else updateBar();
   if (scanner.scan && !scanner.scan.active) stop();
 }, 750);
@@ -411,6 +466,7 @@ function download(name, data) {
 function refresh() {
   $('device').replaceChildren(new Option('Select a device', ''));
   for (const key of new Set([...saved.keys(), ...devices.keys()])) {
+    if (key !== id && saved.get(key)?.state === 'ignored') continue;
     const title =
       saved.get(key)?.label ||
       devices.get(key)?.name ||
@@ -420,6 +476,11 @@ function refresh() {
   }
   $('device').value = id;
   const { snapshots, ...identity } = saved.get(id) ?? { id };
+  $('identityLog').textContent = JSON.stringify(
+    identity.identity ?? [],
+    null,
+    2,
+  );
   $('identity').textContent = JSON.stringify(identity, null, 2);
   options();
   $('archive').replaceChildren();
@@ -441,7 +502,7 @@ action(async () => {
     'Local storage',
     'indexedDB.open',
     catalogue,
-    () => ({ decoded: 'IndexedDB v3' }),
+    () => ({ decoded: 'IndexedDB v4' }),
     { provenance: 'IndexedDB' },
   );
   for (const item of await db('getAll')) saved.set(item.id, item);
@@ -449,11 +510,61 @@ action(async () => {
   for (const key of ['save', 'erase', 'remove', 'catalogExport'])
     $(key).disabled = false;
 }, storage)();
+async function setState(key, state) {
+  if (!db) throw Error('Local storage unavailable');
+  const entry = profile(
+    saved.get(key),
+    {
+      id: key,
+      state,
+      label:
+        saved.get(key)?.label ||
+        devices.get(key)?.name ||
+        'Unidentified ' + key.slice(-6),
+    },
+    records.get(key),
+  );
+  await db('put', entry);
+  saved.set(key, entry);
+  refresh();
+  if (key === id && !$('label').value) $('label').value = entry.label;
+  message(
+    state === 'ignored'
+      ? 'Ignored. Use the Ignored filter to restore.'
+      : 'Saved · ' + state,
+  );
+}
+async function remember(key, item) {
+  const p = saved.get(key);
+  if (!p) throw Error('Save a local profile first');
+  const entry = { ...p, identity: [...(p.identity ?? []), item].slice(-40) };
+  await db('put', entry);
+  saved.set(key, entry);
+  refresh();
+}
+$('identityAdd').onclick = action(async () => {
+  const item = identityObservation(
+    $('identityKind').value,
+    records.get(id),
+    $('identityNote').value,
+  );
+  const key = id;
+  if (records.has(key)) item.vendorAndServiceClues = describe(records.get(key));
+  await remember(key, item);
+  add(key, 'Identity experiment', 'observed', item.kind, {
+    decoded: item,
+    provenance: item.provenance,
+  });
+});
 const fields = ['label', 'room', 'notes'];
 $('save').onclick = action(async () => {
   const entry = profile(
     saved.get(id),
-    { id, ...Object.fromEntries(fields.map((k) => [k, $(k).value])) },
+    {
+      id,
+      confirmed: $('confirmed').checked,
+      ...Object.fromEntries(fields.map((k) => [k, $(k).value])),
+    },
     records.get(id),
   );
   await db('put', entry);
@@ -477,7 +588,7 @@ for (const key of ['remove', 'erase'])
     storage('Deleted');
   }, storage);
 $('catalogExport').onclick = () =>
-  download('catalogue', { version: 3, devices: [...saved.values()] });
+  download('catalogue', { version: 4, devices: [...saved.values()] });
 function shutdown() {
   generation++;
   rec.active = false;
@@ -495,6 +606,7 @@ function select(key) {
   shutdown();
   id = key;
   values = {};
+  $('confirmed').checked = !!saved.get(id)?.confirmed;
   for (const k of fields) $(k).value = saved.get(id)?.[k] ?? '';
   refresh();
   storage('');
@@ -533,7 +645,30 @@ function updateServices() {
     $('standard').append(label);
   }
 }
-$('inspect').onclick = action(async () => {
+$('inspect').onclick = action(() => choose());
+$('grant').onclick = action(() => choose(id));
+async function direct(key) {
+  if (key !== id) select(key);
+  location.hash = 'gatt';
+  const path = connectionPath(devices.get(key));
+  if (path === 'connected') return;
+  if (path === 'chooser') {
+    message(
+      'Advertisements do not grant GATT access. Select the intended device in the chooser.',
+    );
+    const chosen = await choose(key);
+    if (!chosen || chosen.id !== key) return;
+  }
+  try {
+    await connect(false);
+  } catch (e) {
+    message(
+      failure(e) +
+        ' · Use Choose again for service access. Advertising alone does not prove connectability.',
+    );
+  }
+}
+async function choose(target) {
   const optionalServices = [
     ...[...$('standard').querySelectorAll(':checked')].map((el) => el.value),
     ...$('services')
@@ -547,16 +682,24 @@ $('inspect').onclick = action(async () => {
     'requestDevice',
     'requestDevice',
     () =>
-      call(navigator.bluetooth, 'requestDevice', {
-        acceptAllDevices: true,
-        optionalServices,
-      }),
+      call(
+        navigator.bluetooth,
+        'requestDevice',
+        chooserOptions(
+          records.get(target) ?? saved.get(target),
+          optionalServices,
+        ),
+      ),
     () => ({ decoded: { optionalServices } }),
   );
   if (token !== generation || document.hidden) return;
+  if (link && link.device !== d && link.device.id === d.id) shutdown();
   devices.set(d.id, d);
   openDevice(d.id);
-});
+  if (target && target !== d.id)
+    message('Different browser ID selected. No profiles were merged.');
+  return d;
+}
 $('reuse').onclick = action(async () => {
   const list = await track(
     '',
@@ -754,6 +897,19 @@ function showValue(l, obj, path, canRead, notify, context, parent) {
   function receive(view, kind) {
     if (link !== l) return;
     values[path] = hex(view);
+    const decoded = info(view).decoded;
+    if (
+      saved.has(key) &&
+      ['Device name', 'Model', 'Manufacturer'].includes(decoded.name)
+    )
+      remember(key, {
+        kind: decoded.name,
+        provenance: 'GATT ' + kind,
+        time: Date.now(),
+        path,
+        raw: values[path],
+        value: decoded.value,
+      }).catch((e) => storage(e.message));
     if (kind === 'notification')
       add(
         key,
