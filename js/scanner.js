@@ -78,9 +78,15 @@ export class Link {
     this.closed = closed;
     this.subs = new Map();
     this.abort = new AbortController();
-    device.addEventListener('gattserverdisconnected', () => this.close(), {
-      signal: this.abort.signal,
-    });
+    device.addEventListener(
+      'gattserverdisconnected',
+      () => {
+        if (!this.recovering) this.close();
+      },
+      {
+        signal: this.abort.signal,
+      },
+    );
   }
   async watch(listener) {
     this.unwatch();
@@ -142,6 +148,10 @@ export class Link {
       c.addEventListener('characteristicvaluechanged', listener);
       this.subs.set(c, listener);
     }
+  }
+  disconnectForRecovery() {
+    this.recovering = true;
+    this.device.gatt.disconnect();
   }
   close() {
     if (this.abort.signal.aborted) return;

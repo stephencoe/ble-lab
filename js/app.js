@@ -1,3 +1,5 @@
+import { initSuite } from './suite-ui.js';
+import { inventory } from './suite.js';
 import {
   matchesKind,
   transfer,
@@ -23,14 +25,7 @@ import {
   initMatrix,
   options,
 } from './matrix.js';
-import {
-  instance,
-  benchmark,
-  properties,
-  decodeValue,
-  standard,
-  summary,
-} from './evidence.js';
+import { benchmark, decodeValue, standard, summary } from './evidence.js';
 import { observe, hex } from './model.js';
 import { Scanner, capabilities } from './scanner.js';
 import { describe, chart, changes } from './dashboard.js';
@@ -45,7 +40,9 @@ const $ = (id) => document.getElementById(id);
 const records = new Map(),
   rows = new Map();
 let dirty = false;
+let diagnosticFeed;
 const scanner = new Scanner((event) => {
+  diagnosticFeed?.(event);
   const id = event.device.id;
   if (!records.has(id) && records.size >= 500) return;
   const previous = records.get(id);
@@ -377,6 +374,7 @@ function stop() {
 $('stop').onclick = stop;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    suite.cancel();
     stop();
     shutdown();
   }
@@ -409,7 +407,10 @@ $('sort').onchange = render;
 setInterval(() => {
   if (dirty || records.size || saved.size) render();
   else updateBar();
-  if (scanner.scan && !scanner.scan.active) stop();
+  if (scanner.scan && !scanner.scan.active) {
+    if (diagnosticFeed) suite.cancel();
+    stop();
+  }
 }, 750);
 $('export').onclick = () => {
   const data = Array.from(
@@ -475,13 +476,24 @@ function refresh() {
     $('device').add(new Option(title + ' · ' + key.slice(-6), key));
   }
   $('device').value = id;
-  const { snapshots, ...identity } = saved.get(id) ?? { id };
+  const { snapshots, reports, ...identity } = saved.get(id) ?? { id };
   $('identityLog').textContent = JSON.stringify(
     identity.identity ?? [],
     null,
     2,
   );
-  $('identity').textContent = JSON.stringify(identity, null, 2);
+  $('identity').textContent = JSON.stringify(
+    {
+      ...identity,
+      diagnosticHistory: reports?.map((r) => ({
+        started: r.started,
+        outcomes: r.results.map((x) => [x.id, x.status]),
+        userReports: r.results.flatMap((x) => x.reports),
+      })),
+    },
+    null,
+    2,
+  );
   options();
   $('archive').replaceChildren();
   for (const entry of snapshots ?? [])
@@ -505,7 +517,11 @@ action(async () => {
     () => ({ decoded: 'IndexedDB v4' }),
     { provenance: 'IndexedDB' },
   );
-  for (const item of await db('getAll')) saved.set(item.id, item);
+  for (const item of await db('getAll')) {
+    saved.set(item.id, item);
+    suite.restore(item);
+  }
+  suite.refresh();
   refresh();
   for (const key of ['save', 'erase', 'remove', 'catalogExport'])
     $(key).disabled = false;
@@ -582,6 +598,7 @@ for (const key of ['remove', 'erase'])
     )
       return;
     await db(all ? 'clear' : 'delete', all ? undefined : target);
+    suite.forget(all ? null : target);
     if (all) saved.clear();
     else saved.delete(target);
     select('');
@@ -619,6 +636,7 @@ function select(key) {
   if (records.has(id)) advertisement(records.get(id), devices.get(id));
   updateServices();
   focusDevice(key, devices.get(key));
+  suite.reset();
 }
 function openDevice(key) {
   if (key !== id) select(key);
@@ -692,7 +710,7 @@ async function choose(target) {
       ),
     () => ({ decoded: { optionalServices } }),
   );
-  if (token !== generation || document.hidden) return;
+  if (token !== generation || document.hidden || suite.active()) return;
   if (link && link.device !== d && link.device.id === d.id) shutdown();
   devices.set(d.id, d);
   openDevice(d.id);
@@ -1069,23 +1087,19 @@ async function connect(timed) {
   $('gattEmpty').textContent = groups.length
     ? 'Loading services…'
     : 'No authorised services returned. Check chooser permissions.';
-  for (const [i, s] of groups.entries()) {
-    const service = instance(groups, i);
-    const short = s.uuid.match(
-      /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i,
-    )?.[1];
-    const group = branch(
-      panel,
-      (services[short] || 'Service') + ' · ' + service,
-    );
-    add(key, 'Service · ' + service, 'observed', 'getPrimaryServices', {
-      service: s.uuid,
-      decoded: s.uuid,
-    });
-    const characteristics = await list(s, 'getCharacteristics', service);
-    for (const [j, c] of characteristics.entries()) {
-      const path = service + '/' + instance(characteristics, j);
-      const declared = properties(c.properties);
+  let group, characteristic;
+  for await (const item of inventory(groups, list)) {
+    const { type, s, c, d, path, service, declared } = item;
+    if (type === 'service') {
+      const short = s.uuid.match(
+        /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i,
+      )?.[1];
+      group = branch(panel, (services[short] || 'Service') + ' · ' + service);
+      add(key, 'Service · ' + service, 'observed', 'getPrimaryServices', {
+        service: s.uuid,
+        decoded: s.uuid,
+      });
+    } else if (type === 'characteristic') {
       const context = { service: s.uuid, characteristic: c.uuid };
       const props = Object.keys(declared).filter((k) => declared[k]);
       add(
@@ -1105,7 +1119,7 @@ async function connect(timed) {
           'Discovered',
           context,
         );
-      const characteristic = branch(
+      characteristic = branch(
         group,
         (standard(c.uuid) ?? c.uuid) +
           ' · ' +
@@ -1121,27 +1135,26 @@ async function connect(timed) {
         context,
         characteristic,
       );
-      const descriptors = await list(c, 'getDescriptors', path);
-      for (const [k, d] of descriptors.entries()) {
-        const descriptorPath = path + '/' + instance(descriptors, k),
-          details = { ...context, descriptor: d.uuid };
-        add(
-          key,
-          'Descriptor · ' + descriptorPath,
-          'observed',
-          'getDescriptors',
-          { ...details, decoded: d.uuid },
-        );
-        showValue(
-          l,
-          d,
-          descriptorPath,
-          true,
-          false,
-          details,
-          branch(characteristic, 'Descriptor · ' + d.uuid),
-        );
-      }
+    } else {
+      const descriptorPath = path,
+        details = {
+          service: s.uuid,
+          characteristic: c.uuid,
+          descriptor: d.uuid,
+        };
+      add(key, 'Descriptor · ' + descriptorPath, 'observed', 'getDescriptors', {
+        ...details,
+        decoded: d.uuid,
+      });
+      showValue(
+        l,
+        d,
+        descriptorPath,
+        true,
+        false,
+        details,
+        branch(characteristic, 'Descriptor · ' + d.uuid),
+      );
     }
   }
   render();
@@ -1165,13 +1178,36 @@ function updateBar() {
   sessionBar({
     scan: !!scanner.scan?.active,
     waiting: $('start').disabled,
-    connected: !!link?.device.gatt?.connected,
+    connected: !!devices.get(id)?.gatt?.connected,
     watch: !!link?.watching,
     recording: rec.active,
     count: rec.events.length,
     hasLink: !!link,
   });
 }
+const suite = initSuite({
+  selection: () => ({ id, device: devices.get(id), profile: saved.get(id) }),
+  occupied: () =>
+    !!(
+      link ||
+      bench ||
+      rec.active ||
+      ($('start').disabled && !scanner.scan?.active)
+    ),
+  feed(listener) {
+    if (!scanner.scan?.active) return null;
+    diagnosticFeed = listener;
+    return () => {
+      diagnosticFeed = null;
+    };
+  },
+  async save(key, apply) {
+    const entry = await db('update', { id: key, apply });
+    saved.set(entry.id, entry);
+    refresh();
+  },
+  download,
+});
 const support = capabilities();
 $('support').textContent = support.requestLEScan
   ? 'Start a scan or choose a device to inspect.'
