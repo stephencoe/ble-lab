@@ -1,3 +1,4 @@
+import { age } from './explore.js';
 const $ = (key) => document.getElementById(key);
 const pages = {
   devices: ['Devices', 'Discover nearby devices and revisit saved profiles.'],
@@ -94,9 +95,15 @@ export function describeDevice(r, p, d) {
   return [
     p?.room,
     p ? 'Saved' : null,
+    p?.state === 'favourite'
+      ? 'Favourite'
+      : p?.state === 'ignored'
+        ? 'Ignored'
+        : null,
+    p?.confirmed ? 'Confirmed' : p ? 'Provisional' : null,
     d?.gatt?.connected ? 'Connected' : 'Disconnected',
     signalText(r),
-    seen ? 'Last seen ' + new Date(seen).toLocaleString() : 'No observation',
+    seen ? 'Last seen ' + age(seen) : 'No observation',
   ]
     .filter(Boolean)
     .join(' · ');

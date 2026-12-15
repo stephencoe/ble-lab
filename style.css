@@ -693,3 +693,29 @@ input::placeholder {
     grid-column: auto;
   }
 }
+dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  width: min(95vw, 600px);
+}
+textarea {
+  width: 100%;
+  display: block;
+  font: 14px monospace;
+}
+#transferNotice:not(:empty) {
+  position: fixed;
+  bottom: 90px;
+  left: 5%;
+  background: #193865;
+  color: white;
+  z-index: 6;
+  padding: 12px;
+  border-radius: 8px;
+  pointer-events: none;
+}
+#devices button {
+  margin-right: 5px;
+}

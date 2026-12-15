@@ -1,4 +1,4 @@
-# BLE Lab 0.8.0
+# BLE Lab 0.9.0
 
 A mobile-first, read-only Bluetooth Low Energy workbench. Use only with equipment you own or have permission to inspect.
 
@@ -73,3 +73,9 @@ Use an HTTPS deployment of this revision and an authorised test peripheral with 
 Cloud Chromium on Linux reported a secure context with Web Bluetooth absent. At 360 CSS pixels the page fit the viewport and missing scan and chooser APIs produced local errors. Synthetic browser checks exercised IndexedDB upgrade, profile reload, independent scan and watch feeds, reads, subscriptions and snapshot replay. These checks provide no evidence of radio compatibility.
 
 The 0.8 interface was checked in headless Chromium at 360 and 1280 CSS pixels. Synthetic devices exercised navigation during scanning, a GATT connection, subscription and recording, plus evidence filtering and saved snapshot recovery. These checks do not validate Android radio behaviour.
+
+## Exploration and identity
+
+Expand a device to copy its JSON or latest advertising payload. Clipboard failures provide selectable text. Native sharing appears where available. Review sensitive exports before sharing. **Connect** tries the live handle. Use **Choose again for service access** to grant services after a denial. A matching name only narrows chooser results. Advertising does not establish connectability. TX power −128 may mean unavailable and remains in raw data.
+
+**Favourite**, **Ignore** and **Restore** change the state of one opaque ID. Explicitly marking an unsaved device creates a provisional local profile. Ignored devices continue accumulating observations. Use **Ignored** or **All (including ignored)** to restore them. **Unidentified** includes unconfirmed devices except ignored ones. In Profile, record before/after proximity or power-cycle observations and confirm the label only after independent verification. A company or service ID cannot establish product identity. GATT name, model and manufacturer reads on saved profiles contribute to the last 40 identity records. IndexedDB v4 keeps existing labelled profiles and snapshots.
