@@ -1,4 +1,13 @@
 import {
+  catalogueRow,
+  workspace,
+  branch,
+  raw,
+  describeDevice,
+  sessionBar,
+  timeline,
+} from './ui.js';
+import {
   add,
   track,
   clearSessions,
@@ -80,19 +89,34 @@ function render() {
   const query = $('filter').value.toLowerCase();
   const threshold = Number($('threshold').value);
   let visible = 0;
-  const sorted = [...records.values()].sort((a, b) =>
-    $('sort').value === 'stable'
-      ? 0
-      : $('sort').value === 'packets'
-        ? b.count - a.count
-        : $('sort').value === 'recent'
-          ? b.lastSeen - a.lastSeen
-          : (b.average ?? -127) - (a.average ?? -127),
-  );
-  $('total').textContent = records.size;
+  const keys = new Set([...records.keys(), ...saved.keys(), ...devices.keys()]);
+  const sorted = [...keys]
+    .map((key) =>
+      catalogueRow(key, records.get(key), saved.get(key), devices.get(key)),
+    )
+    .sort((a, b) =>
+      $('sort').value === 'stable'
+        ? 0
+        : $('sort').value === 'packets'
+          ? b.count - a.count
+          : $('sort').value === 'recent'
+            ? b.lastSeen - a.lastSeen
+            : (b.average ?? -127) - (a.average ?? -127),
+    );
+  $('total').textContent = keys.size;
+  $('summary').textContent = id
+    ? describeDevice(records.get(id), saved.get(id), devices.get(id))
+    : 'Choose a device from the catalogue to begin.';
+  updateBar();
+  for (const [key, row] of rows)
+    if (!keys.has(key)) {
+      row.remove();
+      rows.delete(key);
+    }
+
   $('packets').textContent = sorted.reduce((n, r) => n + r.count, 0);
   $('active').textContent = sorted.filter(
-    (r) => Date.now() - r.lastSeen < 10000,
+    (r) => r.count && Date.now() - r.lastSeen < 10000,
   ).length;
   for (const record of sorted) {
     let row = rows.get(record.id);
@@ -104,30 +128,70 @@ function render() {
           render();
         }
       });
+      const summary = document.createElement('summary');
+      summary.append(
+        document.createElement('strong'),
+        document.createElement('small'),
+      );
       row.append(
-        document.createElement('summary'),
+        summary,
+        button('Open inspector', () => openDevice(record.id)),
         document.createElement('div'),
+      );
+      branch(row, 'Raw observation & profile').append(
         document.createElement('pre'),
       );
+
       rows.set(record.id, row);
       $('devices').append(row);
     }
+    const profile = saved.get(record.id),
+      device = devices.get(record.id),
+      kind = $('kind').value;
     row.hidden =
+      (kind === 'saved' && !profile) ||
+      (kind === 'seen' && !record.count) ||
+      (kind === 'connected' && !device?.gatt?.connected) ||
       (record.rssi !== null && record.rssi < threshold) ||
-      !(record.name + ' ' + describe(record) + ' ' + record.uuids.join(' '))
+      !(
+        [profile?.label, profile?.room, record.id, record.name].join(' ') +
+        ' ' +
+        describe(record) +
+        ' ' +
+        record.uuids.join(' ')
+      )
         .toLowerCase()
         .includes(query);
     if (!row.hidden) visible++;
-    row.firstChild.textContent =
-      record.name +
-      ' · ' +
-      (record.rssi ?? '—') +
-      ' dBm · ' +
-      (Date.now() - record.lastSeen < 10000 ? 'active' : 'stale');
+    const title = profile?.label || record.name;
+    if (row.firstChild.firstChild.textContent !== title)
+      row.firstChild.firstChild.textContent = title;
+    row.firstChild.lastChild.textContent = describeDevice(
+      record,
+      profile,
+      device,
+    );
     if (!row.open || row.hidden) continue;
+    const panel = row.children[2];
     if (row.dataset.count === String(record.count)) continue;
     row.dataset.count = String(record.count);
-    const panel = row.children[1];
+    row.lastChild.ontoggle = () => {
+      if (row.lastChild.open)
+        row.lastChild.lastChild.textContent = JSON.stringify(
+          {
+            record: records.get(record.id) ?? null,
+            profile: saved.get(record.id) ?? null,
+            deviceId: record.id,
+          },
+          null,
+          2,
+        );
+    };
+    row.lastChild.ontoggle();
+    if (!record.count) {
+      panel.textContent = 'No advertisements in this session.';
+      continue;
+    }
     const caption = document.createElement('p');
     caption.textContent =
       (describe(record) || 'Unclassified') +
@@ -145,11 +209,7 @@ function render() {
       ' payload changes | last seen ' +
       Math.floor((Date.now() - record.lastSeen) / 1000) +
       's ago';
-    panel.replaceChildren(
-      caption,
-      chart(record.signal),
-      button('Open in workbench', () => openDevice(record.id)),
-    );
+    panel.replaceChildren(caption, chart(record.signal));
     if (row.open) {
       for (const match of decode(record)) {
         const p = document.createElement('p');
@@ -188,13 +248,8 @@ function render() {
         panel.append(grid);
       }
     }
-    const { id, sum, samples, signal, ...details } = record;
-    details.firstSeen = new Date(record.firstSeen).toISOString();
-    details.lastSeen = new Date(record.lastSeen).toISOString();
-    if (details.txPower === -128) details.txPower = null;
-    row.lastChild.textContent = JSON.stringify(details, null, 2);
   }
-  if ($('sort').value !== 'stable' && ![...rows.values()].some((r) => r.open)) {
+  if (![...rows.values()].some((r) => r.open && !r.hidden)) {
     let cursor = $('devices').firstElementChild;
     for (const r of sorted) {
       const el = rows.get(r.id);
@@ -202,7 +257,19 @@ function render() {
       else cursor = cursor.nextElementSibling;
     }
   }
-  $('count').textContent = visible + ' / ' + records.size;
+  $('count').textContent = visible + ' / ' + keys.size;
+  $('empty').hidden = visible > 0;
+  $('emptyTitle').textContent = keys.size
+    ? 'No matching devices'
+    : scanner.scan?.active
+      ? 'Listening for advertisements…'
+      : 'No devices yet';
+  $('hint').textContent = keys.size
+    ? 'Change the search or filters to see more devices.'
+    : scanner.scan?.active
+      ? 'Waiting for the first observation.'
+      : $('support').textContent;
+
   dirty = false;
 }
 $('capabilities').textContent = JSON.stringify(capabilities(), null, 2);
@@ -223,6 +290,7 @@ $('availability').onclick = action(
 );
 $('start').onclick = async () => {
   $('start').disabled = true;
+  updateBar();
   try {
     if (
       !(await track(
@@ -235,10 +303,12 @@ $('start').onclick = async () => {
     )
       return;
     $('stop').disabled = false;
+    render();
     status('Scanning — maximum 500 devices per session');
   } catch (error) {
     status(failure(error));
     $('start').disabled = false;
+    updateBar();
   }
 };
 function stop() {
@@ -247,6 +317,7 @@ function stop() {
   $('start').disabled = false;
   $('stop').disabled = true;
   status('Scan stopped');
+  render();
 }
 $('stop').onclick = stop;
 document.addEventListener('visibilitychange', () => {
@@ -276,11 +347,13 @@ $('compare').onclick = () => {
     ? JSON.stringify(compare(baseline, records), null, 2)
     : 'Save a baseline first.';
 };
+$('kind').onchange = render;
 $('filter').oninput = render;
 $('threshold').oninput = render;
 $('sort').onchange = render;
 setInterval(() => {
   if (dirty || records.size) render();
+  else updateBar();
   if (scanner.scan && !scanner.scan.active) stop();
 }, 750);
 $('export').onclick = () => {
@@ -349,6 +422,15 @@ function refresh() {
   const { snapshots, ...identity } = saved.get(id) ?? { id };
   $('identity').textContent = JSON.stringify(identity, null, 2);
   options();
+  $('archive').replaceChildren();
+  for (const entry of snapshots ?? [])
+    raw(
+      $('archive'),
+      entry.label + ' · ' + new Date(entry.time).toLocaleString(),
+      entry,
+    );
+  for (const row of rows.values()) delete row.dataset.count;
+  render();
 }
 const storage = (s) => ($('storage').textContent = s);
 for (const key of ['save', 'erase', 'remove', 'catalogExport'])
@@ -404,8 +486,10 @@ function shutdown() {
   link = null;
   previous?.close();
   $('gatt').replaceChildren();
+  $('gattEmpty').textContent = 'Connect to inspect authorised services.';
   readers = [];
   displays = [];
+  updateBar();
 }
 function select(key) {
   shutdown();
@@ -425,8 +509,8 @@ function select(key) {
   focusDevice(key, devices.get(key));
 }
 function openDevice(key) {
-  select(key);
-  $('bench').scrollIntoView();
+  if (key !== id) select(key);
+  location.hash = 'inspector';
 }
 $('device').onchange = () => select($('device').value);
 function updateServices() {
@@ -471,7 +555,7 @@ $('inspect').onclick = action(async () => {
   );
   if (token !== generation || document.hidden) return;
   devices.set(d.id, d);
-  select(d.id);
+  openDevice(d.id);
 });
 $('reuse').onclick = action(async () => {
   const list = await track(
@@ -512,11 +596,17 @@ $('watch').onclick = action(async () => {
   );
   if (l === link) {
     message('Watching advertisements');
+    render();
   }
 });
 $('unwatch').onclick = () => {
   link?.unwatch();
   message('Watch stopped');
+  render();
+};
+$('events').onchange = () => {
+  $('timeline').value = $('events').value;
+  replay();
 };
 function replay() {
   for (const key of ['mark', 'snapshot', 'finish'])
@@ -526,6 +616,8 @@ function replay() {
   slider.max = Math.max(0, rec.events.length - 1);
   $('progress').textContent =
     (rec.active ? 'Recording' : 'Stopped') + ' · ' + rec.events.length + '/200';
+  timeline(rec.events, +slider.value, rec.replay(+slider.value));
+  updateBar();
   $('event').textContent = rec.events.length
     ? JSON.stringify(rec.replay(+slider.value), null, 2)
     : '';
@@ -542,7 +634,11 @@ function log(kind, note) {
   replay();
 }
 function advertisement(r, d) {
-  if (d && !devices.has(r.id)) devices.set(r.id, d);
+  if (d && !devices.has(r.id)) {
+    devices.set(r.id, d);
+    if (!saved.has(r.id))
+      $('device').add(new Option(r.name + ' · ' + r.id.slice(-6), r.id));
+  }
   if (saved.has(r.id) && r.lastSeen > saved.get(r.id).lastSeen) {
     const entry = profile(saved.get(r.id), {}, r);
     saved.set(r.id, entry);
@@ -617,7 +713,7 @@ $('upload').onchange = action(
   },
   (s) => ($('progress').textContent = s),
 );
-function showValue(l, obj, path, canRead, notify, context) {
+function showValue(l, obj, path, canRead, notify, context, parent) {
   const key = l.device.id;
   const info = (view) => ({
     raw: hex(view),
@@ -635,9 +731,17 @@ function showValue(l, obj, path, canRead, notify, context) {
   const row = document.createElement('article'),
     output = document.createElement('pre'),
     error = document.createElement('p');
-  row.append(path, output, error);
-  $('gatt').append(row);
+  const value = document.createElement('p');
+  const formats = branch(row, 'Raw bytes & integer formats');
+  formats.append(output);
+  row.prepend(path, value, error);
+  parent.append(row);
   const display = () => {
+    formats.hidden = values[path] === undefined;
+    if (!formats.hidden) {
+      const decoded = decodeValue(obj.uuid, values[path]);
+      value.textContent = decoded.value ?? (values[path] || 'Empty value');
+    }
     if (values[path] !== undefined)
       output.textContent = JSON.stringify(
         interpret(values[path], !$('order').selectedIndex),
@@ -751,6 +855,7 @@ async function connect(timed) {
   if (l.busy || l.device.gatt?.connected)
     throw Error('Disconnect before reconnecting');
   message('Connecting…');
+  updateBar();
   const key = l.device.id;
   if (bench) throw Error('Benchmark already running');
   if (timed) bench = l;
@@ -780,6 +885,7 @@ async function connect(timed) {
   }
 
   const panel = $('gatt');
+  updateBar();
   async function list(target, key, path) {
     try {
       const context = {
@@ -804,9 +910,18 @@ async function connect(timed) {
     }
   }
   const groups = await list(server, 'getPrimaryServices', 'GATT');
+  $('gattEmpty').textContent = groups.length
+    ? 'Loading services…'
+    : 'No authorised services returned. Check chooser permissions.';
   for (const [i, s] of groups.entries()) {
     const service = instance(groups, i);
-    panel.append(document.createElement('hr'), service);
+    const short = s.uuid.match(
+      /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i,
+    )?.[1];
+    const group = branch(
+      panel,
+      (services[short] || 'Service') + ' · ' + service,
+    );
     add(key, 'Service · ' + service, 'observed', 'getPrimaryServices', {
       service: s.uuid,
       decoded: s.uuid,
@@ -834,7 +949,13 @@ async function connect(timed) {
           'Discovered',
           context,
         );
-      panel.append(document.createElement('p'), props.join(' · '));
+      const characteristic = branch(
+        group,
+        (standard(c.uuid) ?? c.uuid) +
+          ' · ' +
+          (props.join(' · ') || 'Properties unknown'),
+      );
+      raw(characteristic, 'All property flags', declared);
       showValue(
         l,
         c,
@@ -842,6 +963,7 @@ async function connect(timed) {
         c.properties?.read,
         c.properties?.notify || c.properties?.indicate,
         context,
+        characteristic,
       );
       const descriptors = await list(c, 'getDescriptors', path);
       for (const [k, d] of descriptors.entries()) {
@@ -854,10 +976,19 @@ async function connect(timed) {
           'getDescriptors',
           { ...details, decoded: d.uuid },
         );
-        showValue(l, d, descriptorPath, true, false, details);
+        showValue(
+          l,
+          d,
+          descriptorPath,
+          true,
+          false,
+          details,
+          branch(characteristic, 'Descriptor · ' + d.uuid),
+        );
       }
     }
   }
+  render();
   if (link === l)
     message(
       groups.length + ' authorised services. To request more, use the chooser.',
@@ -874,5 +1005,24 @@ initMatrix(
   (key) =>
     key && key === recordedDevice ? structuredClone(rec.export()) : null,
 );
+function updateBar() {
+  sessionBar({
+    scan: !!scanner.scan?.active,
+    waiting: $('start').disabled,
+    connected: !!link?.device.gatt?.connected,
+    watch: !!link?.watching,
+    recording: rec.active,
+    count: rec.events.length,
+    hasLink: !!link,
+  });
+}
+const support = capabilities();
+$('support').textContent = support.requestLEScan
+  ? 'Start a scan or choose a device to inspect.'
+  : support.requestDevice
+    ? 'Scanning is unavailable here. Use Choose device instead.'
+    : 'This browser lacks Bluetooth discovery. Saved profiles and experiment imports are still available.';
+window.addEventListener('hashchange', workspace);
 select('');
+workspace();
 render();
